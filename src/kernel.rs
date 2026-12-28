@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -703,11 +704,19 @@ fn cleanup_tmp(path: &Path) {
     }
 }
 
-fn download_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
-    let agent = ureq::AgentBuilder::new()
+fn build_http_agent(read_timeout_secs: u64) -> Result<ureq::Agent, String> {
+    let connector = native_tls::TlsConnector::new()
+        .map_err(|e| format!("Failed initializing native TLS connector: {e}"))?;
+    Ok(ureq::AgentBuilder::new()
+        .tls_connector(Arc::new(connector))
         .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(60))
-        .build();
+        .timeout_read(Duration::from_secs(read_timeout_secs))
+        .user_agent("tinbox/0.1")
+        .build())
+}
+
+fn download_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+    let agent = build_http_agent(60)?;
     let resp = agent
         .get(url)
         .call()
@@ -733,10 +742,7 @@ fn download_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
 }
 
 fn download_to_file(url: &str, dest: &Path) -> Result<(), String> {
-    let agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(15))
-        .timeout_read(Duration::from_secs(120))
-        .build();
+    let agent = build_http_agent(120)?;
     let resp = agent
         .get(url)
         .call()
@@ -872,5 +878,10 @@ mod tests {
         assert!(
             verify_and_parse_manifest(&manifest_bytes, &tampered_sig_str, &pubkey_default).is_err()
         );
+    }
+
+    #[test]
+    fn builds_https_capable_http_agent() {
+        assert!(build_http_agent(15).is_ok());
     }
 }
