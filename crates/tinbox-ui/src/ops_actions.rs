@@ -7,7 +7,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tinbox::build::{build_image, BuildOptions};
 use tinbox::container::ContainerStore;
 use tinbox::kernel::{kernel_fetch, kernel_set, resolve_kernel_path, KernelFetchOptions};
-use tinbox::oci::erofs_writer::ErofsBuilder;
+use tinbox::oci::erofs_writer::{encode_cmd_txt, ErofsBuilder};
 use tinbox::oci::pull::{pull_oci_image, sha256_hex_file};
 use tinbox::oci::store::{ImageStore, LocalImageRecord};
 use tinbox::vmm::openvmm_backend::resolve_openvmm_bin;
@@ -92,6 +92,18 @@ pub fn action_pull_image(engine_root: &Path, reference: &str) -> Result<String, 
     builder.ensure_standard_dirs();
     builder.inject_file("/sbin/whpx-ctr-init", 0o755, init_bytes)?;
 
+    let entrypoint = pulled.runtime_config.entrypoint.unwrap_or_default();
+    let default_cmd = pulled.runtime_config.cmd.unwrap_or_default();
+    let default_env = pulled.runtime_config.env.unwrap_or_default();
+    let working_dir = pulled.runtime_config.working_dir.unwrap_or_default();
+    let cmd_txt = encode_cmd_txt(&entrypoint, &default_cmd);
+    builder.inject_file(
+        "/etc/whpx-ctr/config.json",
+        0o644,
+        pulled.config_raw_json.clone(),
+    )?;
+    builder.inject_file("/etc/whpx-ctr/cmd.txt", 0o644, cmd_txt)?;
+
     let erofs_path = store.erofs_path_for_ref(&pulled.image_ref.original);
     let (stats, erofs_sha256) = builder.write_erofs_file_with_sha256(&erofs_path)?;
     let init_sha256 = sha256_hex_file(&init_path).ok();
@@ -111,10 +123,10 @@ pub fn action_pull_image(engine_root: &Path, reference: &str) -> Result<String, 
         block_count: stats.total_blocks,
         init_injected: true,
         init_sha256,
-        default_entrypoint: pulled.runtime_config.entrypoint.unwrap_or_default(),
-        default_cmd: pulled.runtime_config.cmd.unwrap_or_default(),
-        default_env: pulled.runtime_config.env.unwrap_or_default(),
-        working_dir: pulled.runtime_config.working_dir.unwrap_or_default(),
+        default_entrypoint: entrypoint,
+        default_cmd,
+        default_env,
+        working_dir,
     };
     store.save_image(rec)?;
     Ok(format!(

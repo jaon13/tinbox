@@ -90,22 +90,6 @@ fn build_cmd_override_tokens(cmd: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn build_cmd_txt(entrypoint: &[String], cmd: &[String]) -> String {
-    let mut all: Vec<&str> = Vec::with_capacity(entrypoint.len() + cmd.len());
-    for item in entrypoint {
-        all.push(item.as_str());
-    }
-    for item in cmd {
-        all.push(item.as_str());
-    }
-    if all.is_empty() {
-        all.push("/bin/sh");
-    }
-    let mut out = all.join("\n");
-    out.push('\n');
-    out
-}
-
 fn cmd_pull(args: &[String]) -> ExitCode {
     let mut image_ref: Option<String> = None;
     let mut json_mode = false;
@@ -255,14 +239,14 @@ fn cmd_pull(args: &[String]) -> ExitCode {
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| "/".to_owned());
 
-    let cmd_txt = build_cmd_txt(&entrypoint, &default_cmd);
+    let cmd_txt = tinbox::oci::erofs_writer::encode_cmd_txt(&entrypoint, &default_cmd);
     if let Err(err) = builder
         .inject_file(
             "/etc/whpx-ctr/config.json",
             0o644,
             pulled.config_raw_json.clone(),
         )
-        .and_then(|()| builder.inject_file("/etc/whpx-ctr/cmd.txt", 0o644, cmd_txt.into_bytes()))
+        .and_then(|()| builder.inject_file("/etc/whpx-ctr/cmd.txt", 0o644, cmd_txt))
     {
         eprintln!("Error injecting /etc/whpx-ctr metadata: {err}");
         return ExitCode::FAILURE;
@@ -2765,6 +2749,7 @@ fn cmd_volume(args: &[String]) -> ExitCode {
             let mut size_mib = DEFAULT_VOLUME_SIZE_MIB;
             let mut json_mode = false;
             let mut i = 0usize;
+            let mut owner: Option<String> = None;
             while i < rest.len() {
                 match rest[i].as_str() {
                     "--json" => json_mode = true,
@@ -2776,6 +2761,14 @@ fn cmd_volume(args: &[String]) -> ExitCode {
                         size_mib = v;
                         i += 1;
                     }
+                    "--chown" => {
+                        let Some(v) = rest.get(i + 1) else {
+                            eprintln!("Missing value for --chown <uid[:gid]>");
+                            return ExitCode::FAILURE;
+                        };
+                        owner = Some(v.clone());
+                        i += 1;
+                    }
                     a if !a.starts_with('-') && name.is_none() => name = Some(a.to_owned()),
                     other => {
                         eprintln!("Unknown volume create argument: {other}");
@@ -2785,10 +2778,10 @@ fn cmd_volume(args: &[String]) -> ExitCode {
                 i += 1;
             }
             let Some(name) = name else {
-                eprintln!("Usage: tinbox volume create <name> [--size <MiB>] [--json]");
+                eprintln!("Usage: tinbox volume create <name> [--size <MiB>] [--chown <uid[:gid]>] [--json]");
                 return ExitCode::FAILURE;
             };
-            let rec = match vstore.create(&name, size_mib) {
+            let rec = match vstore.create_with_owner(&name, size_mib, owner.as_deref()) {
                 Ok(r) => r,
                 Err(err) => {
                     eprintln!("Error creating volume '{name}': {err}");
@@ -2921,7 +2914,7 @@ fn print_usage() {
     println!(
         "  tinbox run <image> [-i] [-t] [-it] [-d] [--rm] [--name <name>] [-e KEY=VAL] [-w <dir>] [-u <user[:group]>] [--backend whpx|openvmm] [--cpus <N>] [--memory <MiB>] [-v <vol|host_dir>:<guest_dir>] [-p <host_port>:<guest_port>] [--net] [--json] [--timeout-ms <ms>] [-- <cmd...>]"
     );
-    println!("  tinbox volume create <name> [--size <MiB>] [--json]");
+    println!("  tinbox volume create <name> [--size <MiB>] [--chown <uid[:gid]>] [--json]");
     println!("  tinbox volume ls [--json]");
     println!("  tinbox volume rm [-f] [--json] <name>");
     println!(

@@ -1250,6 +1250,25 @@ fn encode_extended_inode(node: &VfsNode, i_size: u64, i_u: u32, ino: u32, nlink:
     buf
 }
 
+/// Encodes OCI `ENTRYPOINT` + `CMD` argv as NUL-delimited bytes for `/etc/whpx-ctr/cmd.txt`.
+///
+/// NUL delimiting matches `load_cmd_file` in guest init and safely preserves multi-line shell
+/// scripts inside individual argv entries. Defaults to `["/bin/sh"]` when both slices are empty.
+#[must_use]
+pub fn encode_cmd_txt(entrypoint: &[String], cmd: &[String]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut wrote_any = false;
+    for item in entrypoint.iter().chain(cmd.iter()) {
+        out.extend_from_slice(item.as_bytes());
+        out.push(0);
+        wrote_any = true;
+    }
+    if !wrote_any {
+        out.extend_from_slice(b"/bin/sh\0");
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1653,5 +1672,15 @@ mod tests {
         assert_eq!(parallel_sha, independent_sha);
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn encodes_cmd_txt_with_nul_delimiters_preserving_newlines() {
+        let ep = vec!["/bin/sh".to_owned(), "-c".to_owned()];
+        let cmd = vec!["echo line1\necho line2".to_owned()];
+        let encoded = encode_cmd_txt(&ep, &cmd);
+        assert_eq!(encoded, b"/bin/sh\0-c\0echo line1\necho line2\0");
+
+        assert_eq!(encode_cmd_txt(&[], &[]), b"/bin/sh\0");
     }
 }

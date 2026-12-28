@@ -969,22 +969,6 @@ fn build_oci_config_json(
     serde_json::to_vec_pretty(&doc).map_err(|e| format!("Failed serializing OCI config JSON: {e}"))
 }
 
-fn format_cmd_txt(entrypoint: &[String], cmd: &[String]) -> String {
-    let mut all: Vec<&str> = Vec::with_capacity(entrypoint.len() + cmd.len());
-    for item in entrypoint {
-        all.push(item.as_str());
-    }
-    for item in cmd {
-        all.push(item.as_str());
-    }
-    if all.is_empty() {
-        all.push("/bin/sh");
-    }
-    let mut out = all.join("\n");
-    out.push('\n');
-    out
-}
-
 fn encode_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
     for &b in bytes {
@@ -998,7 +982,7 @@ struct RunStepContext<'a> {
     opts: &'a BuildOptions,
     init_bytes: &'a [u8],
     config_json: &'a [u8],
-    cmd_txt: &'a str,
+    cmd_txt: &'a [u8],
     env: &'a [String],
     workdir: &'a str,
     user: &'a str,
@@ -1044,11 +1028,7 @@ fn run_step_in_microvm(
     builder.ensure_standard_dirs();
     builder.inject_file("/sbin/whpx-ctr-init", 0o755, ctx.init_bytes.to_vec())?;
     builder.inject_file("/etc/whpx-ctr/config.json", 0o644, ctx.config_json.to_vec())?;
-    builder.inject_file(
-        "/etc/whpx-ctr/cmd.txt",
-        0o644,
-        ctx.cmd_txt.as_bytes().to_vec(),
-    )?;
+    builder.inject_file("/etc/whpx-ctr/cmd.txt", 0o644, ctx.cmd_txt.to_vec())?;
 
     let seq = BUILD_SEQ.fetch_add(1, Ordering::Relaxed);
     let pid = std::process::id();
@@ -1595,7 +1575,7 @@ fn execute_stage_instruction(
                     &st.user,
                     &st.exposed_ports,
                 )?;
-                let cmd_txt = format_cmd_txt(&st.entrypoint, &st.cmd);
+                let cmd_txt = crate::oci::erofs_writer::encode_cmd_txt(&st.entrypoint, &st.cmd);
                 let step_ctx = RunStepContext {
                     engine_root: env.engine_root,
                     opts: env.opts,
@@ -1712,7 +1692,8 @@ pub fn build_image(engine_root: &Path, opts: &BuildOptions) -> Result<BuildRepor
         &final_stage.user,
         &final_stage.exposed_ports,
     )?;
-    let cmd_txt = format_cmd_txt(&final_stage.entrypoint, &final_stage.cmd);
+    let cmd_txt =
+        crate::oci::erofs_writer::encode_cmd_txt(&final_stage.entrypoint, &final_stage.cmd);
     let init_sha256 = Some(format!("{:x}", Sha256::digest(&init_bytes)));
     final_stage
         .builder
@@ -1722,7 +1703,7 @@ pub fn build_image(engine_root: &Path, opts: &BuildOptions) -> Result<BuildRepor
         .inject_file("/etc/whpx-ctr/config.json", 0o644, config_json.clone())?;
     final_stage
         .builder
-        .inject_file("/etc/whpx-ctr/cmd.txt", 0o644, cmd_txt.into_bytes())?;
+        .inject_file("/etc/whpx-ctr/cmd.txt", 0o644, cmd_txt)?;
 
     let parsed_tag = ImageRef::parse(&opts.tag)?;
     let erofs_path = store.erofs_path_for_ref(&parsed_tag.original);

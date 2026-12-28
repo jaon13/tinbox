@@ -41,7 +41,33 @@ pub struct VolumeRecord {
     pub path: String,
     pub size_mib: u64,
     pub fs_type: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     pub created_at_unix_ms: u64,
+}
+
+/// Parses a numeric `<uid>` or `<uid>:<gid>` ownership spec.
+pub fn parse_uid_gid(spec: &str) -> Result<(u32, u32), String> {
+    let trimmed = spec.trim();
+    if trimmed.is_empty() {
+        return Err("Owner spec cannot be empty (expected <uid> or <uid>:<gid>)".to_owned());
+    }
+    if let Some((u, g)) = trimmed.split_once(':') {
+        let uid: u32 = u
+            .trim()
+            .parse()
+            .map_err(|_| format!("Invalid uid '{u}' in '--chown {spec}'"))?;
+        let gid: u32 = g
+            .trim()
+            .parse()
+            .map_err(|_| format!("Invalid gid '{g}' in '--chown {spec}'"))?;
+        Ok((uid, gid))
+    } else {
+        let uid: u32 = trimmed
+            .parse()
+            .map_err(|_| format!("Invalid uid '{trimmed}' in '--chown {spec}'"))?;
+        Ok((uid, uid))
+    }
 }
 
 /// Runtime attachment specification for a writable VirtIO-blk named volume.
@@ -161,14 +187,31 @@ impl VolumeStore {
         Ok(index.volumes.into_iter().find(|v| v.name == name))
     }
 
-    /// Creates a new ext2-formatted named block volume of `size_mib` MiB.
+    /// Creates a new ext2-formatted named block volume of `size_mib` MiB owned by `0:0`.
     pub fn create(&self, name: &str, size_mib: u64) -> Result<VolumeRecord, String> {
+        self.create_with_owner(name, size_mib, None)
+    }
+
+    /// Creates a new ext2-formatted named block volume with optional numeric `<uid[:gid]>` root owner.
+    pub fn create_with_owner(
+        &self,
+        name: &str,
+        size_mib: u64,
+        owner: Option<&str>,
+    ) -> Result<VolumeRecord, String> {
         Self::validate_name(name)?;
         if !(MIN_VOLUME_SIZE_MIB..=MAX_VOLUME_SIZE_MIB).contains(&size_mib) {
             return Err(format!(
                 "Invalid volume size {size_mib} MiB: expected {MIN_VOLUME_SIZE_MIB}..={MAX_VOLUME_SIZE_MIB} MiB"
             ));
         }
+        let (uid, gid, owner_str) = match owner {
+            Some(spec) => {
+                let (u, g) = parse_uid_gid(spec)?;
+                (u, g, Some(format!("{u}:{g}")))
+            }
+            None => (0, 0, None),
+        };
         let mut index = self.load_index()?;
         if index.volumes.iter().any(|v| v.name == name) {
             return Err(format!("Volume '{name}' already exists"));
@@ -180,13 +223,14 @@ impl VolumeStore {
             )
         })?;
         let img_path = self.image_path(name);
-        mkfs_ext2(&img_path, size_mib, name)?;
+        mkfs_ext2_with_owner(&img_path, size_mib, name, uid, gid)?;
 
         let rec = VolumeRecord {
             name: name.to_owned(),
             path: img_path.to_string_lossy().into_owned(),
             size_mib,
             fs_type: "ext2".to_owned(),
+            owner: owner_str,
             created_at_unix_ms: now_unix_ms(),
         };
         index.volumes.push(rec.clone());
@@ -314,20 +358,26 @@ fn encode_superblock(
     sb
 }
 
-fn encode_root_inode(root_data_blk: u32, now_secs: u32) -> [u8; 128] {
+fn encode_root_inode(root_data_blk: u32, now_secs: u32, uid: u32, gid: u32) -> [u8; 128] {
     let mut ino = [0u8; 128];
     let mode: u16 = EXT2_S_IFDIR | 0o755;
+    let uid_lo = (uid & 0xFFFF) as u16;
+    let uid_hi = ((uid >> 16) & 0xFFFF) as u16;
+    let gid_lo = (gid & 0xFFFF) as u16;
+    let gid_hi = ((gid >> 16) & 0xFFFF) as u16;
     ino[0x00..0x02].copy_from_slice(&mode.to_le_bytes());
-    ino[0x02..0x04].copy_from_slice(&0u16.to_le_bytes()); // i_uid
+    ino[0x02..0x04].copy_from_slice(&uid_lo.to_le_bytes()); // i_uid
     ino[0x04..0x08].copy_from_slice(&(EXT2_BLOCK_SIZE as u32).to_le_bytes()); // i_size
     ino[0x08..0x0C].copy_from_slice(&now_secs.to_le_bytes()); // i_atime
     ino[0x0C..0x10].copy_from_slice(&now_secs.to_le_bytes()); // i_ctime
     ino[0x10..0x14].copy_from_slice(&now_secs.to_le_bytes()); // i_mtime
     ino[0x14..0x18].copy_from_slice(&0u32.to_le_bytes()); // i_dtime
-    ino[0x18..0x1A].copy_from_slice(&0u16.to_le_bytes()); // i_gid
+    ino[0x18..0x1A].copy_from_slice(&gid_lo.to_le_bytes()); // i_gid
     ino[0x1A..0x1C].copy_from_slice(&2u16.to_le_bytes()); // i_links_count ('.' and '..')
     ino[0x1C..0x20].copy_from_slice(&8u32.to_le_bytes()); // i_blocks (8 * 512B sectors = 4 KiB)
     ino[0x28..0x2C].copy_from_slice(&root_data_blk.to_le_bytes()); // i_block[0]
+    ino[0x78..0x7A].copy_from_slice(&uid_hi.to_le_bytes()); // l_i_uid_high
+    ino[0x7A..0x7C].copy_from_slice(&gid_hi.to_le_bytes()); // l_i_gid_high
     ino
 }
 
@@ -357,11 +407,24 @@ fn write_block_at(file: &mut File, block_idx: u32, data: &[u8]) -> Result<(), St
         .map_err(|e| format!("Failed writing ext2 block {block_idx}: {e}"))
 }
 
-/// Creates a valid 4 KiB-block Linux `ext2` filesystem image at `path` of size `size_mib` MiB.
+/// Creates a valid 4 KiB-block Linux `ext2` filesystem image at `path` of size `size_mib` MiB
+/// owned by `0:0`.
+pub fn mkfs_ext2(path: &Path, size_mib: u64, label: &str) -> Result<(), String> {
+    mkfs_ext2_with_owner(path, size_mib, label, 0, 0)
+}
+
+/// Creates a valid 4 KiB-block Linux `ext2` filesystem image at `path` of size `size_mib` MiB
+/// with root directory inode #2 owned by `uid:gid`.
 ///
 /// Uses zero external tools (pure Rust). Linux mounts the resulting image natively read-write
 /// via `mount -t ext4` (`CONFIG_EXT4_FS=y`, `CONFIG_EXT4_USE_FOR_EXT2=y`).
-pub fn mkfs_ext2(path: &Path, size_mib: u64, label: &str) -> Result<(), String> {
+pub fn mkfs_ext2_with_owner(
+    path: &Path,
+    size_mib: u64,
+    label: &str,
+    uid: u32,
+    gid: u32,
+) -> Result<(), String> {
     if !(MIN_VOLUME_SIZE_MIB..=MAX_VOLUME_SIZE_MIB).contains(&size_mib) {
         return Err(format!(
             "mkfs_ext2 size {size_mib} MiB out of bounds ({MIN_VOLUME_SIZE_MIB}..={MAX_VOLUME_SIZE_MIB})"
@@ -524,7 +587,7 @@ pub fn mkfs_ext2(path: &Path, size_mib: u64, label: &str) -> Result<(), String> 
         // Group 0: write root inode #2 (slot index 1 in inode table block 0) + root dir block.
         if let Some(root_blk) = gp.root_data_blk {
             let mut itable_blk0 = [0u8; 4096];
-            let root_ino = encode_root_inode(root_blk, now_secs);
+            let root_ino = encode_root_inode(root_blk, now_secs, uid, gid);
             let slot_off = usize::from(EXT2_INODE_SIZE); // inode #2 is index 1 (1-based)
             itable_blk0[slot_off..slot_off + root_ino.len()].copy_from_slice(&root_ino);
             write_block_at(&mut file, gp.inode_table_blk, &itable_blk0)?;
@@ -660,6 +723,37 @@ mod tests {
         assert_eq!(removed.name, "s11-vol-demo");
         assert!(!Path::new(&rec.path).exists());
         assert!(store.list().unwrap().is_empty());
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mkfs_ext2_with_owner_sets_root_uid_gid_and_parses_spec() {
+        assert_eq!(parse_uid_gid("70").unwrap(), (70, 70));
+        assert_eq!(parse_uid_gid("1000:1001").unwrap(), (1000, 1001));
+        assert!(parse_uid_gid("").is_err());
+        assert!(parse_uid_gid("postgres").is_err());
+        assert!(parse_uid_gid("70:bad").is_err());
+
+        let dir = std::env::temp_dir().join(format!(
+            "tinbox_ext2_owner_test_{}_{}",
+            std::process::id(),
+            now_unix_ms()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let img = dir.join("pgvol.img");
+        mkfs_ext2_with_owner(&img, 8, "pgvol", 70, 70).unwrap();
+
+        let mut f = File::open(&img).unwrap();
+        let mut head = vec![0u8; 4096 * 16];
+        f.read_exact(&mut head).unwrap();
+        let gd = &head[4096..4096 + 32];
+        let itable = read_u32_le(gd, 0x08);
+        let root_ino_off = (itable as usize) * 4096 + 128;
+        assert_eq!(read_u16_le(&head, root_ino_off + 0x02), 70);
+        assert_eq!(read_u16_le(&head, root_ino_off + 0x18), 70);
+        assert_eq!(read_u16_le(&head, root_ino_off + 0x78), 0);
+        assert_eq!(read_u16_le(&head, root_ino_off + 0x7A), 0);
 
         fs::remove_dir_all(&dir).unwrap();
     }

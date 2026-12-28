@@ -625,7 +625,6 @@ static int setup_overlay_and_chroot(const struct init_cfg *cfg,
     }
 
     (void)mount_fs_if_needed("tmpfs", "/tmp/ovl/merged/tmp", "tmpfs", 0, "mode=1777", false);
-    (void)mount_fs_if_needed("tmpfs", "/tmp/ovl/merged/run", "tmpfs", 0, "mode=0755", false);
 
     if (chroot(merged) != 0) {
         fprintf(stderr, "[WHPX-CTR-INIT] chroot(%s) failed: %s\n", merged, strerror(errno));
@@ -635,6 +634,7 @@ static int setup_overlay_and_chroot(const struct init_cfg *cfg,
         fprintf(stderr, "[WHPX-CTR-INIT] chdir(/) failed: %s\n", strerror(errno));
         return -1;
     }
+    (void)chmod("/tmp", 01777);
     return 0;
 }
 
@@ -681,7 +681,28 @@ static void mount_virtiofs_shares(const struct init_cfg *cfg) {
     }
 }
 
-static void mount_block_volumes(const struct init_cfg *cfg) {
+static bool is_empty_volume_dir(const char *path) {
+    DIR *dp = opendir(path);
+    if (dp == NULL) {
+        return false;
+    }
+    bool empty = true;
+    struct dirent *de;
+    while ((de = readdir(dp)) != NULL) {
+        if (strcmp(de->d_name, ".") == 0 ||
+            strcmp(de->d_name, "..") == 0 ||
+            strcmp(de->d_name, "lost+found") == 0) {
+            continue;
+        }
+        empty = false;
+        break;
+    }
+    closedir(dp);
+    return empty;
+}
+
+static void mount_block_volumes(const struct init_cfg *cfg, bool has_fallback_user,
+                                uid_t fallback_uid, gid_t fallback_gid) {
     for (size_t i = 0; i < cfg->blkvol_count; i++) {
         const struct blkvol_spec *bv = &cfg->blkvols[i];
         struct stat st;
@@ -698,6 +719,8 @@ static void mount_block_volumes(const struct init_cfg *cfg) {
                     bv->dev, bv->path);
             continue;
         }
+        struct stat pre_st;
+        bool pre_exists = (stat(bv->path, &pre_st) == 0 && S_ISDIR(pre_st.st_mode));
         if (mkdir_p(bv->path, 0755) != 0) {
             fprintf(stderr, "[WHPX-CTR-INIT] mkdir blkvol path %s failed: %s\n",
                     bv->path, strerror(errno));
@@ -711,6 +734,25 @@ static void mount_block_volumes(const struct init_cfg *cfg) {
             }
         }
         fprintf(stderr, "[WHPX-CTR-INIT] mount blkvol %s (ext4) -> %s OK\n", bv->dev, bv->path);
+
+        struct stat post_st;
+        if (stat(bv->path, &post_st) == 0 &&
+            post_st.st_uid == 0 &&
+            post_st.st_gid == 0 &&
+            is_empty_volume_dir(bv->path)) {
+            if (pre_exists && (pre_st.st_uid != 0 || pre_st.st_gid != 0)) {
+                if (chown(bv->path, pre_st.st_uid, pre_st.st_gid) == 0) {
+                    (void)chmod(bv->path, pre_st.st_mode & 07777);
+                    fprintf(stderr, "[WHPX-CTR-INIT] volume %s initialized ownership %u:%u\n",
+                            bv->path, (unsigned)pre_st.st_uid, (unsigned)pre_st.st_gid);
+                }
+            } else if (has_fallback_user && (fallback_uid != 0 || fallback_gid != 0)) {
+                if (chown(bv->path, fallback_uid, fallback_gid) == 0) {
+                    fprintf(stderr, "[WHPX-CTR-INIT] volume %s initialized ownership %u:%u\n",
+                            bv->path, (unsigned)fallback_uid, (unsigned)fallback_gid);
+                }
+            }
+        }
     }
 }
 
@@ -3062,7 +3104,18 @@ int main(void) {
     }
 
     mount_virtiofs_shares(&cfg);
-    mount_block_volumes(&cfg);
+
+    struct json_cfg jcfg;
+    load_json_config(&jcfg);
+
+    struct resolved_user vol_user;
+    memset(&vol_user, 0, sizeof(vol_user));
+    const char *vol_user_spec = (cfg.user_override[0] != '\0') ? cfg.user_override : jcfg.user;
+    if (vol_user_spec != NULL && vol_user_spec[0] != '\0') {
+        (void)resolve_user_spec(vol_user_spec, &vol_user);
+    }
+
+    mount_block_volumes(&cfg, vol_user.active, vol_user.uid, vol_user.gid);
     setup_loopback();
     write_hosts_entries(&cfg);
 
@@ -3075,9 +3128,6 @@ int main(void) {
 
     pid_t mesh_pids[MAX_MESH_OUT];
     size_t mesh_count = start_mesh_out_forwarders(&cfg, mesh_pids);
-
-    struct json_cfg jcfg;
-    load_json_config(&jcfg);
 
     pid_t exec_pid = -1;
     if (cfg.exec_port > 0 && cfg.exec_token[0] != '\0') {
