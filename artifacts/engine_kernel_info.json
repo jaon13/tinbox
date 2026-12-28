@@ -1,0 +1,226 @@
+{
+  "stage": "Stage 7 Phase 1 - vmlinux-engine.elf + static musl whpx-ctr-init",
+  "environment": {
+    "wsl_distro": "docker-essence-alpine",
+    "gcc_version": "gcc (Alpine 15.2.0) 15.2.0",
+    "cpu_count": 12,
+    "cleanup_verified": {
+      "removed_dir": "/root/kernel-build-engine",
+      "removed_size": "1.8G",
+      "wsl_root_used_after": "965M"
+    }
+  },
+  "mmio_slot_map": [
+    {
+      "slot": "VR00",
+      "base": "0xD000_0000",
+      "size_bytes": 4096,
+      "irq": 5,
+      "device": "virtio-console",
+      "virtio_device_id": 3
+    },
+    {
+      "slot": "VR01",
+      "base": "0xD000_1000",
+      "size_bytes": 4096,
+      "irq": 6,
+      "device": "virtio-blk",
+      "virtio_device_id": 2
+    },
+    {
+      "slot": "VR02",
+      "base": "0xD000_2000",
+      "size_bytes": 4096,
+      "irq": 7,
+      "device": "virtio-fs",
+      "virtio_device_id": 26
+    },
+    {
+      "slot": "VR03",
+      "base": "0xD000_3000",
+      "size_bytes": 4096,
+      "irq": 9,
+      "device": "virtio-vsock",
+      "virtio_device_id": 19
+    },
+    {
+      "slot": "VR04",
+      "base": "0xD000_4000",
+      "size_bytes": 4096,
+      "irq": 10,
+      "device": "virtio-net",
+      "virtio_device_id": 1
+    }
+  ],
+  "kernel": {
+    "artifact": "vmlinux-engine.elf",
+    "config_artifact": "engine.config",
+    "linux_version": "6.12.123",
+    "source_tarball_url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.123.tar.xz",
+    "source_tarball_size_bytes": 149272836,
+    "source_tarball_sha256": "392e4f76ff9c70efabf4dc6d35ed340934b8b8c58e1c02fe8e19c53d842d37d5",
+    "base_config": "06-firecracker-erofs/01-artifacts/fc.config",
+    "base_config_size_bytes": 53512,
+    "base_config_sha256": "0332d39858fe502c895e3e7048617e3c4958cfe8ab4711955fca6e8271107be8",
+    "config_size_bytes": 54770,
+    "config_sha256": "97ee01c1fe5f283687287c1f3e5d05fa3568bf12642d22e2ee6b0993829aee98",
+    "size_bytes": 15363712,
+    "sha256": "17d410fd51d9c9d8e4e671838de3156628f6e841521e8cee352b6230f8fc043e",
+    "reference_vmlinux_fc_size_bytes": 15310104,
+    "delta_vs_vmlinux_fc_bytes": 53608,
+    "build_time_ms": 236177,
+    "build_time_s": 236.177,
+    "elf_class": "ELF64",
+    "elf_type": "EXEC",
+    "elf_machine": "EM_X86_64",
+    "e_entry": "0x1000000",
+    "build_id": "dac9986a5c08f62a4114f14bf7cce108838d4175",
+    "section_sizes": {
+      "text_bytes": 6523969,
+      "data_bytes": 2269472,
+      "bss_bytes": 737280,
+      "total_bytes": 9530721
+    },
+    "pt_load": [
+      {
+        "index": 0,
+        "p_offset": "0x200000",
+        "p_vaddr": "0xffffffff81000000",
+        "p_paddr": "0x01000000",
+        "p_filesz": "0x6fc404",
+        "p_memsz": "0x6fc404",
+        "flags": "R E",
+        "p_align": "0x200000"
+      },
+      {
+        "index": 1,
+        "p_offset": "0xa00000",
+        "p_vaddr": "0xffffffff81800000",
+        "p_paddr": "0x01800000",
+        "p_filesz": "0x0b6000",
+        "p_memsz": "0x0b6000",
+        "flags": "RW",
+        "p_align": "0x200000"
+      },
+      {
+        "index": 2,
+        "p_offset": "0xc00000",
+        "p_vaddr": "0x0000000000000000",
+        "p_paddr": "0x018b6000",
+        "p_filesz": "0x023bd8",
+        "p_memsz": "0x023bd8",
+        "flags": "RW",
+        "p_align": "0x200000"
+      },
+      {
+        "index": 3,
+        "p_offset": "0xcda000",
+        "p_vaddr": "0xffffffff818da000",
+        "p_paddr": "0x018da000",
+        "p_filesz": "0x08e000",
+        "p_memsz": "0x142000",
+        "flags": "RWE",
+        "p_align": "0x200000"
+      }
+    ],
+    "key_symbols": {
+      "phys_startup_64": "0x0000000001000000",
+      "startup_64": "0xffffffff81000000",
+      "vm_cmdline_set": "0xffffffff812241f0",
+      "ovl_fs_type": "0xffffffff8189d040",
+      "erofs_fs_type": "0xffffffff8189d620",
+      "fuse_fs_type": "0xffffffff8189cc80",
+      "virtio_fs_driver": "0xffffffff8189ce20",
+      "virtio_net_driver": "0xffffffff818a30a0",
+      "virtio_vsock_driver": "0xffffffff818abac0"
+    },
+    "verified_config": {
+      "enabled": [
+        "CONFIG_FUSE_FS=y",
+        "CONFIG_VIRTIO_FS=y",
+        "CONFIG_FUSE_PASSTHROUGH=y",
+        "CONFIG_VSOCKETS=y",
+        "CONFIG_VSOCKETS_DIAG=y",
+        "CONFIG_VSOCKETS_LOOPBACK=y",
+        "CONFIG_VIRTIO_VSOCKETS=y",
+        "CONFIG_VIRTIO_VSOCKETS_COMMON=y",
+        "CONFIG_NETDEVICES=y",
+        "CONFIG_NET_CORE=y",
+        "CONFIG_VIRTIO_NET=y",
+        "CONFIG_PACKET=y",
+        "CONFIG_IP_PNP=y",
+        "CONFIG_INET=y",
+        "CONFIG_UNIX=y",
+        "CONFIG_SYSFS=y",
+        "CONFIG_PROC_FS=y",
+        "CONFIG_TMPFS=y",
+        "CONFIG_DEVTMPFS=y",
+        "CONFIG_DEVTMPFS_MOUNT=y",
+        "CONFIG_OVERLAY_FS=y",
+        "CONFIG_EROFS_FS=y",
+        "CONFIG_VIRTIO_MMIO=y",
+        "CONFIG_VIRTIO_MMIO_CMDLINE_DEVICES=y",
+        "CONFIG_VIRTIO_CONSOLE=y",
+        "CONFIG_VIRTIO_BLK=y",
+        "CONFIG_X86_MPPARSE=y",
+        "CONFIG_X86_LOCAL_APIC=y",
+        "CONFIG_X86_IO_APIC=y",
+        "CONFIG_DEBUG_INFO_NONE=y"
+      ],
+      "disabled": [
+        "CONFIG_ACPI",
+        "CONFIG_PCI",
+        "CONFIG_SERIAL_8250",
+        "CONFIG_IP_PNP_DHCP",
+        "CONFIG_IP_PNP_BOOTP",
+        "CONFIG_IP_PNP_RARP",
+        "CONFIG_DAX",
+        "CONFIG_ETHERNET",
+        "CONFIG_WIRELESS",
+        "CONFIG_WLAN"
+      ],
+      "notes": "CONFIG_DAX is not required by CONFIG_VIRTIO_FS in Linux 6.12.123 (no DAX window needed). CONFIG_ETHERNET, CONFIG_WIRELESS, and CONFIG_WLAN vendor umbrellas were trimmed after enabling NETDEVICES."
+    }
+  },
+  "init": {
+    "artifact": "whpx-ctr-init",
+    "source_artifact": "whpx_ctr_init.c",
+    "source_size_bytes": 31153,
+    "source_sha256": "a5844b0519a8ca541eb6aff4ebb8eaa91dd107d8b0985b9156821ec38a802b15",
+    "size_bytes": 381752,
+    "sha256": "64317a3585add90f20514c1a9d85b86b2fd2a1b018281926cde70a4708738d28",
+    "compile_cmd": "gcc -O2 -static -Wall -Wextra -Werror -o whpx-ctr-init whpx_ctr_init.c",
+    "warnings": 0,
+    "elf_class": "ELF64",
+    "elf_type": "DYN (static-pie)",
+    "e_entry": "0x2b20",
+    "pt_interp_present": false,
+    "dt_needed_present": false,
+    "parser_unit_test": "ALL_INIT_PARSER_TESTS_PASS"
+  },
+  "cmdline_contract": {
+    "guest_init_path": "/sbin/whpx-ctr-init",
+    "kernel_boot_prefix_example": "console=hvc0 root=/dev/vda rootfstype=erofs ro init=/sbin/whpx-ctr-init quiet",
+    "virtio_mmio_cmdline_template": "virtio_mmio.device=4K@0xD0000000:5 virtio_mmio.device=4K@0xD0001000:6 [virtio_mmio.device=4K@0xD0002000:7] [virtio_mmio.device=4K@0xD0003000:9] [virtio_mmio.device=4K@0xD0004000:10]",
+    "tokens": {
+      "whpx.mount": "Repeatable (max 16). Format: whpx.mount=<tag>:<guest_path>. Splits on first ':', creates guest_path inside overlay chroot, mounts virtiofs.",
+      "whpx.net": "whpx.net=1 brings up lo (127.0.0.1/8) and eth0 (10.0.2.15/24, gw 10.0.2.2) via ioctls and writes 'nameserver 10.0.2.3\\n' to /etc/resolv.conf.",
+      "whpx.fwd": "Repeatable (max 16). Format: whpx.fwd=<guest_port> (1..65535). Spawns AF_VSOCK (VMADDR_CID_ANY:<port>) -> TCP 127.0.0.1:<port> bidirectional poll() relay with half-close.",
+      "whpx.sh": "Standard or URL-safe base64 (padding optional) decoded to string and executed as ['/bin/sh', '-c', <decoded>]. Highest argv priority.",
+      "whpx.arg": "Repeatable (max 63). Hex-encoded UTF-8 argv entry. Second priority after whpx.sh.",
+      "whpx.cmd_file": "Path to NUL- or LF/CRLF-delimited argv file inside guest root (default: /etc/whpx-ctr/cmd.txt). Third priority."
+    },
+    "config_json_path": "/etc/whpx-ctr/config.json",
+    "config_json_formats": [
+      "OCI image config: {\"config\":{\"Entrypoint\":[...],\"Cmd\":[...],\"Env\":[...],\"WorkingDir\":\"...\"}}",
+      "Flat format: {\"entrypoint\":[...],\"cmd\":[...],\"env\":[...],\"working_dir\":\"...\"}"
+    ],
+    "env_defaults_if_missing": {
+      "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+      "HOME": "/root",
+      "TERM": "vt100"
+    },
+    "exit_marker": "\\n[WHPX-CTR-EXIT] code=<rc>\\n",
+    "post_exit_action": "sync(), fflush stdout/stderr, tcdrain(STDOUT_FILENO), usleep(50000), reboot(LINUX_REBOOT_CMD_RESTART)"
+  }
+}

@@ -1,0 +1,41 @@
+{
+  "stage": "Stage 11 Wave 2 - Linux 6.12.123 v1 Kernels (CONFIG_POSIX_TIMERS=y)",
+  "kernel_version": "6.12.123",
+  "source_url": "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.123.tar.xz",
+  "source_tarball_bytes": 149272836,
+  "source_tarball_sha256": "392e4f76ff9c70efabf4dc6d35ed340934b8b8c58e1c02fe8e19c53d842d37d5",
+  "license": "GPL-2.0-only (external runtime dependency, NOT bundled in MIT whpx-ctr repository)",
+  "kconfig_delta": [
+    "CONFIG_POSIX_TIMERS=y",
+    "CONFIG_POSIX_CPU_TIMERS_TASK_WORK=y"
+  ],
+  "reason": "PostgreSQL 16 (and POSIX interval timer workloads) require setitimer(ITIMER_REAL) / SIGALRM, which returns ENOSYS when CONFIG_POSIX_TIMERS is disabled. Historical Stage 7/8 kernels and Stage 9 Ed25519 manifests remain untouched.",
+  "environment": {
+    "wsl_distro": "docker-essence-alpine",
+    "gcc_version": "gcc (Alpine 15.2.0) 15.2.0",
+    "cpu_count": 12,
+    "build_dir_cleaned": "/root/kernel-build-s11"
+  },
+  "artifacts": {
+    "whpx": {
+      "artifact": "vmlinux-engine-v1.elf",
+      "config_artifact": "engine-v1.config",
+      "base_config": "07-whpx-container-engine/artifacts/engine.config",
+      "size_bytes": 15374384,
+      "sha256": "a7ede335dd218e1ce0a14bd26fbb7d54f2d77be3412b09106ae9c0e21e57f58c",
+      "config_size_bytes": 54830,
+      "config_sha256": "5a6b70460bfcc0e45218a4319506f634500733ea0e77c0ddb62282cbe644d120",
+      "build_duration_sec": 332
+    },
+    "openvmm": {
+      "artifact": "vmlinux-openvmm-v1.elf",
+      "config_artifact": "openvmm-v1.config",
+      "base_config": "08-openvmm-production/artifacts/openvmm.config",
+      "size_bytes": 18120320,
+      "sha256": "bf6743f03bf1a572a72be34f56f530d8da2add0fcfe0afc4b180034f2260c511",
+      "config_size_bytes": 70569,
+      "config_sha256": "2b93a7190974fd8cd80c7844d2f356cf366f35d072f2b907567bfaec3cb497c4",
+      "build_duration_sec": 286
+    }
+  }
+}

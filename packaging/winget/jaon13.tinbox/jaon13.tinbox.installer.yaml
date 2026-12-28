@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+# DRAFT: Replace InstallerSha256 after the final GitHub Actions / SignPath release ZIP is published.
+PackageIdentifier: jaon13.tinbox
+PackageVersion: 0.1.0
+InstallerLocale: en-US
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: tinbox.exe
+    PortableCommandAlias: tinbox
+  - RelativeFilePath: tinbox-ui.exe
+    PortableCommandAlias: tinbox-ui
+UpgradeBehavior: install
+Commands:
+  - tinbox
+  - tinbox-ui
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/jaon13/tinbox/releases/download/v0.1.0/tinbox-v0.1.0-x86_64-pc-windows-msvc.zip
+    InstallerSha256: 97CC4C457D2A21EE4624577C4C006D6B11D9F967CE1761BA8514FE84D37E969C
+ManifestType: installer
+ManifestVersion: 1.9.0

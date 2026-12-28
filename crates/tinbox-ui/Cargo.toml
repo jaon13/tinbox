@@ -1,0 +1,21 @@
+[package]
+name = "tinbox-ui"
+version = "0.1.0"
+edition = "2021"
+description = "OrbStack-style native Windows desktop GUI for tinbox (egui/eframe)"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jaon13/tinbox"
+readme = "../../README.md"
+keywords = ["container", "gui", "egui", "microvm", "windows"]
+categories = ["gui", "virtualization", "os::windows-apis"]
+include = ["src/**", "assets/**", "Cargo.toml"]
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
+png = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tinbox = { version = "0.1.0", path = "../.." }
+
+[lints]
+workspace = true

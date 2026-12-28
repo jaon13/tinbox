@@ -1,0 +1,62 @@
+[workspace]
+members = [".", "crates/tinbox-ui"]
+resolver = "2"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+missing_safety_doc = "deny"
+undocumented_unsafe_blocks = "deny"
+not_unsafe_ptr_arg_deref = "deny"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+let_underscore_must_use = "warn"
+exit = "warn"
+
+[package]
+name = "tinbox"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight native Windows microVM container engine (WHPX & OpenVMM) with OCI v2 pull, pure-Rust EROFS builder, Compose, TUI, and desktop GUI"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jaon13/tinbox"
+readme = "README.md"
+keywords = ["container", "microvm", "whpx", "openvmm", "windows"]
+categories = ["virtualization", "command-line-utilities", "os::windows-apis"]
+include = [
+    "src/**",
+    "Cargo.toml",
+    "LICENSE",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "README.md",
+    "THIRD_PARTY_NOTICES.md",
+    "artifacts/whpx_ctr_init.c",
+]
+
+[dependencies]
+crossterm = "0.28"
+flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+native-tls = "0.2"
+ratatui = "0.29"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+smoltcp = { version = "0.12", default-features = false, features = ["std", "medium-ethernet", "proto-ipv4", "socket-tcp", "socket-udp", "socket-raw"] }
+tar = "0.4"
+ureq = { version = "2", default-features = false, features = ["native-tls"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "symbols"
+
+[lints]
+workspace = true

@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag / version (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-init:
+    name: Build guest init (musl static)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install musl-tools
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools file
+
+      - name: Compile static whpx-ctr-init
+        run: |
+          set -euo pipefail
+          musl-gcc -O2 -static -s -o whpx-ctr-init artifacts/whpx_ctr_init.c
+          file whpx-ctr-init
+          sha256sum whpx-ctr-init
+
+      - name: Upload whpx-ctr-init artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: whpx-ctr-init
+          path: whpx-ctr-init
+          if-no-files-found: error
+
+  build-windows:
+    name: Build & package Windows release
+    needs: build-init
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve version tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          if (-not $tag) { throw "Could not resolve release tag" }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "Resolved release tag: $tag"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy (-D warnings)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run workspace unit tests
+        run: cargo test --workspace
+
+      - name: Build release binaries
+        run: cargo build --release --workspace
+
+      - name: Download whpx-ctr-init artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: whpx-ctr-init
+          path: artifacts
+
+      - name: Package ZIP & SHA256SUMS
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1 `
+            -Version "${{ steps.meta.outputs.tag }}" `
+            -SkipBuild
+
+      - name: Upload unsigned release bundle (SignPath handoff)
+        uses: actions/upload-artifact@v4
+        with:
+          name: tinbox-release-unsigned
+          path: |
+            dist/tinbox-${{ steps.meta.outputs.tag }}-x86_64-pc-windows-msvc.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: "tinbox ${{ steps.meta.outputs.tag }}"
+          generate_release_notes: true
+          files: |
+            dist/tinbox-${{ steps.meta.outputs.tag }}-x86_64-pc-windows-msvc.zip
+            dist/SHA256SUMS

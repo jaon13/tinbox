@@ -1,0 +1,17 @@
+# Build & runtime caches
+/target/
+.cache/
+*.tmp
+
+# External runtime binaries & GPL-2.0-only Linux kernel images (never commit!)
+*.elf
+*.erofs
+*.img
+bin/openvmm.exe
+artifacts/*.elf
+artifacts/vmlinux*
+artifacts/whpx-ctr-init
+
+# Release staging & signing private keys (never commit!)
+dist/
+*.priv
