@@ -318,12 +318,12 @@ mod tests {
         // (a) Portable/WinGet exe invoked from unrelated Rust project cwd must resolve <pkg>.
         assert_eq!(
             resolve_engine_root_from(Some(&unrelated_cwd), Some(&pkg_exe)),
-            pkg_dir
+            strip_verbatim_prefix(fs::canonicalize(&pkg_dir).unwrap())
         );
         // (b) Dev exe under target/release invoked from unrelated cwd must resolve <dev-repo>.
         assert_eq!(
             resolve_engine_root_from(Some(&unrelated_cwd), Some(&dev_exe)),
-            dev_repo
+            strip_verbatim_prefix(fs::canonicalize(&dev_repo).unwrap())
         );
 
         fs::remove_dir_all(&base).unwrap();
