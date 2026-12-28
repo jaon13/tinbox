@@ -1,0 +1,5 @@
+# Keep line endings consistent across Linux and Windows runners (prevents rustfmt CRLF errors)
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.ttf binary
