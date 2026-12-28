@@ -335,7 +335,7 @@ impl TuiApp {
             KeyCode::Char('q') | KeyCode::Esc => self.should_quit = true,
             KeyCode::Char('?') => self.show_help_overlay = true,
             KeyCode::Char('/') => self.input_mode = InputMode::Filter,
-            KeyCode::Char(d @ ('1' | '2' | '3' | '4')) => {
+            KeyCode::Char(d @ '1'..='4') => {
                 if let Some(panel) = LeftPanel::from_digit(d) {
                     self.focused_panel = panel;
                     self.right_scroll = 0;
