@@ -20,10 +20,10 @@ use crate::vmm::VmmBackend;
 pub const KERNEL_LICENSE_NOTICE: &str =
     "Linux vmlinux is an external GPL-2.0-only runtime dependency and is NOT bundled in the MIT OR Apache-2.0 tinbox repository.";
 
-/// Default pinned Ed25519 release verification public key (32-byte lowercase hex) from
-/// `scripts/kernel-release/`.
+/// Default pinned Ed25519 release verification public key (32-byte lowercase hex) for
+/// `jaon13/tinbox-kernels` official releases.
 pub const DEFAULT_KERNEL_RELEASE_PUBKEY_HEX: &str =
-    "7f18f24ba043088f245e2990b74377cfd79fc074883b2f3a70f72c0d0d92293e";
+    "ae0c25155b7d24e235d5c1586f68c478767b3e4a554095a9e034e227234b5f3e";
 
 /// Known SHA-256 of the reference Stage 7 `vmlinux-engine.elf` (Linux 6.12.123).
 pub const KNOWN_WHPX_KERNEL_SHA256: &str =

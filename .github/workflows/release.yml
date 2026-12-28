@@ -25,13 +25,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install musl-tools
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools file
-
-      - name: Compile static whpx-ctr-init
+      - name: Compile static whpx-ctr-init (Alpine 3.21 musl)
         run: |
           set -euo pipefail
-          musl-gcc -O2 -static -s -o whpx-ctr-init artifacts/whpx_ctr_init.c
+          docker run --rm -v "${{ github.workspace }}:/src" alpine:3.21 sh -eu -c \
+            "apk add --no-cache gcc musl-dev linux-headers && gcc -O2 -static -s -o /src/whpx-ctr-init /src/artifacts/whpx_ctr_init.c"
           file whpx-ctr-init
           sha256sum whpx-ctr-init
 
