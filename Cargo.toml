@@ -22,7 +22,7 @@ exit = "warn"
 
 [package]
 name = "tinbox"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 description = "Lightweight native Windows microVM container engine (WHPX & OpenVMM) with OCI v2 pull, pure-Rust EROFS builder, Compose, TUI, and desktop GUI"
 license = "MIT OR Apache-2.0"

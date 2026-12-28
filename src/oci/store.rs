@@ -175,20 +175,58 @@ impl ImageStore {
     /// Resolves the `tinbox` engine base directory containing `artifacts/` and `.cache/`.
     #[must_use]
     pub fn default_engine_root() -> PathBuf {
-        if let Ok(cwd) = std::env::current_dir() {
-            if cwd.join("Cargo.toml").exists() || cwd.join("artifacts").exists() {
-                return cwd;
-            }
+        let cwd = std::env::current_dir().ok();
+        let exe = std::env::current_exe().ok();
+        resolve_engine_root_from(cwd.as_deref(), exe.as_deref())
+    }
+}
+
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    let raw = path.to_string_lossy();
+    if let Some(stripped) = raw.strip_prefix(r"\\?\") {
+        PathBuf::from(stripped)
+    } else {
+        path
+    }
+}
+
+fn resolve_engine_root_from(cwd: Option<&Path>, exe: Option<&Path>) -> PathBuf {
+    if let Some(dir) = cwd {
+        if dir.join("artifacts").join("whpx-ctr-init").is_file()
+            || (dir.join("Cargo.toml").is_file() && dir.join("artifacts").is_dir())
+        {
+            return dir.to_path_buf();
         }
-        if let Ok(exe) = std::env::current_exe() {
-            if let Some(parent) = exe.parent().and_then(Path::parent).and_then(Path::parent) {
-                if parent.join("Cargo.toml").exists() || parent.join("artifacts").exists() {
-                    return parent.to_path_buf();
+    }
+
+    let mut exe_dir_fallback: Option<PathBuf> = None;
+    if let Some(exe_path) = exe {
+        let resolved_exe = strip_verbatim_prefix(
+            fs::canonicalize(exe_path).unwrap_or_else(|_| exe_path.to_path_buf()),
+        );
+        if let Some(exe_dir) = resolved_exe.parent() {
+            if exe_dir.join("artifacts").is_dir() {
+                return exe_dir.to_path_buf();
+            }
+            for ancestor in exe_dir.ancestors().skip(1).take(4) {
+                if ancestor.join("artifacts").is_dir()
+                    || (ancestor.join("Cargo.toml").is_file()
+                        && ancestor.join("artifacts").is_dir())
+                {
+                    return ancestor.to_path_buf();
                 }
             }
+            exe_dir_fallback = Some(exe_dir.to_path_buf());
         }
-        PathBuf::from(".")
     }
+
+    if let Some(dir) = cwd {
+        if dir.join("artifacts").is_dir() {
+            return dir.to_path_buf();
+        }
+    }
+
+    exe_dir_fallback.unwrap_or_else(|| PathBuf::from("."))
 }
 
 /// Normalizes short image references (e.g. `alpine` -> `alpine:latest`).
@@ -251,5 +289,43 @@ mod tests {
         assert!(!erofs.exists());
         assert!(store.list_images().unwrap().is_empty());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn resolves_portable_winget_and_dev_engine_roots() {
+        let base = std::env::temp_dir().join(format!("tinbox_root_test_{}", std::process::id()));
+        if base.exists() {
+            fs::remove_dir_all(&base).unwrap();
+        }
+
+        let unrelated_cwd = base.join("other-rust-project");
+        let pkg_dir = base.join("winget-pkg");
+        let dev_repo = base.join("dev-repo");
+        let dev_exe = dev_repo.join("target").join("release").join("tinbox.exe");
+
+        fs::create_dir_all(&unrelated_cwd).unwrap();
+        fs::write(unrelated_cwd.join("Cargo.toml"), "[package]\nname=\"x\"\n").unwrap();
+
+        fs::create_dir_all(pkg_dir.join("artifacts")).unwrap();
+        let pkg_exe = pkg_dir.join("tinbox.exe");
+        fs::write(&pkg_exe, b"bin").unwrap();
+
+        fs::create_dir_all(dev_repo.join("artifacts")).unwrap();
+        fs::create_dir_all(dev_exe.parent().unwrap()).unwrap();
+        fs::write(dev_repo.join("Cargo.toml"), "[package]\nname=\"tinbox\"\n").unwrap();
+        fs::write(&dev_exe, b"bin").unwrap();
+
+        // (a) Portable/WinGet exe invoked from unrelated Rust project cwd must resolve <pkg>.
+        assert_eq!(
+            resolve_engine_root_from(Some(&unrelated_cwd), Some(&pkg_exe)),
+            pkg_dir
+        );
+        // (b) Dev exe under target/release invoked from unrelated cwd must resolve <dev-repo>.
+        assert_eq!(
+            resolve_engine_root_from(Some(&unrelated_cwd), Some(&dev_exe)),
+            dev_repo
+        );
+
+        fs::remove_dir_all(&base).unwrap();
     }
 }

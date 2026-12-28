@@ -2,6 +2,15 @@
 
 All notable changes to `tinbox` and `tinbox-ui` are documented in this file.
 
+## [v0.1.1] - 2026-12-29
+
+### Fixed
+- **Portable & WinGet engine root resolution** (`src/oci/store.rs`, `crates/tinbox-ui/src/ops.rs`): canonicalizes `current_exe()` (stripping Windows `\\?\` verbatim prefixes) so WinGet portable symlinks and invocations from unrelated working directories (even other Rust repos containing `Cargo.toml`) locate the installed `artifacts/` and sibling `tinbox.exe`.
+- **HTTPS kernel fetch TLS connector** (`src/kernel.rs`): configures `native-tls` on `ureq::AgentBuilder` so `tinbox kernel fetch` downloads and verifies Ed25519-signed kernels from GitHub Releases over HTTPS.
+
+### Added
+- **SignPath Foundation code signing policy** in [README.md](README.md#code-signing-policy) and release notes.
+
 ## [v0.1.0] - 2026-12-29
 
 ### Added

@@ -5,6 +5,7 @@ mod capture;
 mod icons;
 mod model;
 mod ops;
+mod ops_actions;
 mod theme;
 mod views;
 mod win_shell;
