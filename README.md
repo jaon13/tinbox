@@ -113,6 +113,14 @@ cargo build --release --workspace
 - **Security policy**: [SECURITY.md](SECURITY.md)
 - **Contributing guide**: [CONTRIBUTING.md](CONTRIBUTING.md)
 
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Committers and reviewers**: [jaon13](https://github.com/jaon13)
+- **Approvers**: [jaon13](https://github.com/jaon13)
+- **Privacy policy**: This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
+
 ## External Runtime & License Boundary
 
 - **`tinbox` & `tinbox-ui`**: `MIT OR Apache-2.0` ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE), [LICENSE](LICENSE)).
