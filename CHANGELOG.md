@@ -2,6 +2,16 @@
 
 All notable changes to `tinbox` and `tinbox-ui` are documented in this file.
 
+## [v0.2.0] - 2026-12-29
+
+### Added
+- **Zero-override official Docker image support** on writable `OverlayFS`:
+  - Preserves image `/run` directories (e.g. `/run/postgresql` owned by `70:70`) by removing the blank `tmpfs` mount over `/run` in guest init (`artifacts/whpx_ctr_init.c`).
+  - Automatic empty named-volume ownership synchronization from the mounted image directory owner or container `USER`.
+  - `tinbox volume create <name> [--size <MiB>] [--chown <uid[:gid]>]` support in pure-Rust `mkfs_ext2_with_owner` (`src/volume.rs`, `src/main.rs`).
+- **NUL-delimited `encode_cmd_txt`** (`src/oci/erofs_writer.rs`) shared across CLI pull, Dockerfile build, and GUI pull (`crates/tinbox-ui/src/ops_actions.rs`) so multi-line shell entrypoints stay intact.
+- **Verified zero-override live compatibility** (OpenVMM 2 vCPU): `caddy:2-alpine` (`1.15 s` HTTP 200), `ghcr.io/kellnr/kellnr:5` (`update-ca-certificates` + `/api/v1/health` `2.45 s`), and `postgres:18-alpine` (official `docker-entrypoint.sh`, `initdb`+SQL `3.46 s`, persistence restart `1.71 s`).
+
 ## [v0.1.1] - 2026-12-29
 
 ### Fixed
