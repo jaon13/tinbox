@@ -92,7 +92,14 @@ cargo package -p tinbox-ui --list --allow-dirty    # confirm build.rs and assets
 
 ## 7. Submit WinGet Package (`winget-pkgs`)
 
-1. Update `PackageVersion` and `InstallerSha256` in [jaon13.tinbox.installer.yaml](../packaging/winget/jaon13.tinbox/jaon13.tinbox.installer.yaml) to match the published GitHub Release ZIP (uppercase hex).
+Once the initial package PR (`microsoft/winget-pkgs#519958`) is merged, `.github/workflows/release.yml` automatically submits version update PRs via the `publish-winget` job (`vedantmgoyal9/winget-releaser@v2` using the `WINGET_TOKEN` repository secret and matching `tinbox-<tag>-x86_64-pc-windows-msvc-setup.exe`).
+
+- **Automatic**: runs on every `v*` tag release (skips gracefully with a notice if `jaon13.tinbox` is not yet merged in `microsoft/winget-pkgs`).
+- **Manual**: run **Actions → Release → Run workflow** with `tag=v0.3.0` and `publish_winget=true` once `#519958` is merged.
+
+For manual manifest fallback / validation:
+
+1. Update `PackageVersion` and `InstallerSha256` in [jaon13.tinbox.installer.yaml](../packaging/winget/jaon13.tinbox/jaon13.tinbox.installer.yaml) to match the published GitHub Release asset (uppercase hex).
 2. Validate manifests locally:
    ```powershell
    winget validate --manifest packaging\winget\jaon13.tinbox
