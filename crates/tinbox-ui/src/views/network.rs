@@ -9,10 +9,7 @@ use tinbox::settings::RemoteHostConfig;
 use crate::app::WhpxGuiApp;
 use crate::icons;
 use crate::model::NavView;
-use crate::theme::{
-    card_frame, ACCENT_AMBER, ACCENT_BLUE, ACCENT_EMERALD, ACCENT_RED, ACCENT_RED_BG, BG_CARD,
-    BG_PANEL, BORDER_SUBTLE, TEXT_MUTED, TEXT_SECONDARY,
-};
+use crate::theme::{card_frame, pill_badge};
 use crate::views::network_canvas::render_switch_canvas;
 use crate::views::network_detail::{render_detail_panel, render_port_table};
 use crate::views::network_model::{
@@ -101,12 +98,12 @@ fn render_toolbar(
         .collect();
 
     egui::Frame::new()
-        .fill(BG_PANEL)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+        .fill(crate::theme::palette().bg_panel)
+        .stroke(Stroke::new(1.0_f32, crate::theme::palette().border_subtle))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
+            ui.horizontal(|ui| {
                 let local_on = app.network_view.active_host == ActiveNetworkHost::Local;
                 if ui
                     .add(
@@ -115,11 +112,15 @@ fn render_toolbar(
                                 if local_on {
                                     Color32::WHITE
                                 } else {
-                                    TEXT_SECONDARY
+                                    crate::theme::palette().text_secondary
                                 },
                             ),
                         )
-                        .fill(if local_on { ACCENT_BLUE } else { BG_CARD })
+                        .fill(if local_on {
+                            crate::theme::palette().accent_blue
+                        } else {
+                            crate::theme::palette().bg_card
+                        })
                         .corner_radius(CornerRadius::same(6)),
                     )
                     .clicked()
@@ -137,10 +138,14 @@ fn render_toolbar(
                                 if is_on {
                                     Color32::WHITE
                                 } else {
-                                    TEXT_SECONDARY
+                                    crate::theme::palette().text_secondary
                                 },
                             ))
-                            .fill(if is_on { ACCENT_BLUE } else { BG_CARD })
+                            .fill(if is_on {
+                                crate::theme::palette().accent_blue
+                            } else {
+                                crate::theme::palette().bg_card
+                            })
                             .corner_radius(CornerRadius::same(6)),
                         )
                         .clicked()
@@ -167,10 +172,14 @@ fn render_toolbar(
                             if active {
                                 Color32::WHITE
                             } else {
-                                TEXT_SECONDARY
+                                crate::theme::palette().text_secondary
                             },
                         ))
-                        .fill(if active { ACCENT_BLUE } else { BG_CARD })
+                        .fill(if active {
+                            crate::theme::palette().accent_blue
+                        } else {
+                            crate::theme::palette().bg_card
+                        })
                         .corner_radius(CornerRadius::same(6));
                     if ui.add(btn).clicked() {
                         app.network_view.filter = val;
@@ -178,13 +187,6 @@ fn render_toolbar(
                         app.network_view.selected_shared_dot = None;
                     }
                 }
-                ui.separator();
-                legend_dot(ui, ACCENT_BLUE, app.i18n.t("network.legend.external"));
-                legend_dot(ui, ACCENT_EMERALD, app.i18n.t("network.legend.internal"));
-                if active_remote.is_none() {
-                    legend_dot(ui, ACCENT_AMBER, app.i18n.t("network.legend.exec"));
-                }
-                legend_dot(ui, ACCENT_RED, app.i18n.t("network.legend.conflict"));
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let has_sel = app.network_view.selected_link_id.is_some()
@@ -228,10 +230,45 @@ fn render_toolbar(
                             ))
                             .size(11.5)
                             .monospace()
-                            .color(TEXT_MUTED),
+                            .color(crate::theme::palette().text_muted),
                         );
                     }
                 });
+            });
+
+            ui.add_space(5.0);
+            ui.horizontal_wrapped(|ui| {
+                legend_dot(
+                    ui,
+                    crate::theme::palette().accent_blue,
+                    app.i18n.t("network.legend.external"),
+                );
+                legend_dot(
+                    ui,
+                    crate::theme::palette().accent_emerald,
+                    app.i18n.t("network.legend.internal"),
+                );
+                if active_remote.is_none() {
+                    legend_dot(
+                        ui,
+                        crate::theme::palette().accent_amber,
+                        app.i18n.t("network.legend.exec"),
+                    );
+                }
+                legend_dot(
+                    ui,
+                    crate::theme::palette().accent_red,
+                    app.i18n.t("network.legend.conflict"),
+                );
+                if topo.is_some_and(|t| !t.is_remote && t.blades.iter().any(|b| b.is_shared_vm)) {
+                    ui.separator();
+                    pill_badge(
+                        ui,
+                        &format!("{} · 172.20.0.0/16", app.i18n.t("network.br0_label")),
+                        crate::theme::palette().accent_emerald,
+                        crate::theme::palette().accent_emerald_bg,
+                    );
+                }
             });
         });
 
@@ -248,13 +285,20 @@ fn render_remote_error_banner(
 ) {
     let mut retry_cfg = None;
     egui::Frame::new()
-        .fill(ACCENT_RED_BG)
-        .stroke(Stroke::new(1.0_f32, ACCENT_RED.linear_multiply(0.6)))
+        .fill(crate::theme::palette().accent_red_bg)
+        .stroke(Stroke::new(
+            1.0_f32,
+            crate::theme::palette().accent_red.linear_multiply(0.6),
+        ))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(err).size(12.0).color(ACCENT_RED));
+                ui.label(
+                    RichText::new(err)
+                        .size(12.0)
+                        .color(crate::theme::palette().accent_red),
+                );
                 if let Some(c) = cfg {
                     if ui.small_button(app.i18n.t("common.retry")).clicked() {
                         retry_cfg = Some(c.clone());
@@ -283,7 +327,11 @@ fn render_remote_placeholder(
             } else {
                 "network.remote.not_loaded"
             });
-            ui.label(RichText::new(msg).size(13.0).color(TEXT_SECONDARY));
+            ui.label(
+                RichText::new(msg)
+                    .size(13.0)
+                    .color(crate::theme::palette().text_secondary),
+            );
             if let Some(c) = cfg {
                 ui.add_space(8.0);
                 if ui
@@ -305,7 +353,11 @@ fn legend_dot(ui: &mut Ui, color: Color32, text: &str) {
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(Vec2::splat(8.0), Sense::hover());
         ui.painter().circle_filled(rect.center(), 3.5, color);
-        ui.label(RichText::new(text).size(11.5).color(TEXT_MUTED));
+        ui.label(
+            RichText::new(text)
+                .size(11.5)
+                .color(crate::theme::palette().text_muted),
+        );
     });
 }
 
@@ -318,8 +370,11 @@ fn render_conflict_banner(i18n: &crate::i18n::I18n, topo: &NetworkTopology, ui: 
         .collect();
     let ports_s = ports.join(", ");
     egui::Frame::new()
-        .fill(ACCENT_RED_BG)
-        .stroke(Stroke::new(1.0_f32, ACCENT_RED.linear_multiply(0.6)))
+        .fill(crate::theme::palette().accent_red_bg)
+        .stroke(Stroke::new(
+            1.0_f32,
+            crate::theme::palette().accent_red.linear_multiply(0.6),
+        ))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::symmetric(12, 8))
         .show(ui, |ui| {
@@ -327,7 +382,7 @@ fn render_conflict_banner(i18n: &crate::i18n::I18n, topo: &NetworkTopology, ui: 
                 RichText::new(i18n.tf("network.conflict_banner", &[("ports", &ports_s)]))
                     .size(12.0)
                     .strong()
-                    .color(ACCENT_RED),
+                    .color(crate::theme::palette().accent_red),
             );
         });
 }
@@ -340,7 +395,7 @@ fn render_empty_state(app: &mut WhpxGuiApp, is_remote: bool, ui: &mut Ui) {
             ui.label(
                 RichText::new(app.i18n.t("network.empty"))
                     .size(13.5)
-                    .color(TEXT_SECONDARY),
+                    .color(crate::theme::palette().text_secondary),
             );
             if !is_remote {
                 ui.add_space(8.0);

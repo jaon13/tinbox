@@ -1,87 +1,100 @@
 # Release Guide (`jaon13/tinbox`)
 
-This guide walks through publishing `tinbox` `v0.1.0` cleanly with full license separation (`MIT OR Apache-2.0` vs external `GPL-2.0-only` Linux kernels), reproducible GitHub Releases, optional SignPath Foundation code signing, `crates.io`, and `winget`.
+This guide walks through publishing `tinbox` `v0.3.0` cleanly with full license separation (`MIT OR Apache-2.0` vs external `GPL-2.0-only` Linux kernels), reproducible GitHub Releases, GitHub Pages deployment, optional SignPath Foundation code signing, `crates.io`, and `winget`.
 
 ---
 
-## 1. Push Source Repository (`jaon13/tinbox`)
+## 1. Verify & Push Source Repository (`jaon13/tinbox`)
 
-1. Confirm local commit is clean and excludes `*.elf`, `openvmm.exe`, `whpx-ctr-init`, `dist/`, and `*.priv`:
+1. Confirm local checks pass and forbidden artifacts are excluded (`*.elf`, `*.erofs`, `*.img`, `openvmm.exe`, `whpx-ctr-init`, `tinbox-guestd`, `dist/`, `.cache/`, `target/`, `*.priv`):
    ```powershell
-   git status --short
-   git ls-files | Select-String '\.elf$|openvmm\.exe|whpx-ctr-init$|\.priv$|^dist/'
+   cargo fmt --all --check
+   cargo clippy --workspace --all-targets -- -D warnings
+   cargo test --workspace
+   cargo deny check
+   git ls-files | Select-String '\.elf$|\.erofs$|openvmm\.exe|whpx-ctr-init$|tinbox-guestd$|\.priv$|^dist/'
    ```
-   (The second command must return nothing.)
-2. Create public GitHub repo `jaon13/tinbox` and push `main`:
+   (The `git ls-files` command must return nothing.)
+2. Push `main`:
    ```powershell
-   gh repo create jaon13/tinbox --public --source . --remote origin --push
+   git push origin main
    ```
 3. Verify `.github/workflows/ci.yml` passes on `windows-latest`.
 
-## 2. Publish External Kernel Release (`jaon13/tinbox-kernels`)
+## 2. Publish GitHub Pages (`https://jaon13.github.io/tinbox/`)
+
+1. In GitHub repository settings: **Settings → Pages → Build and deployment → Source: `GitHub Actions`**.
+2. Pushing changes under `site/**` or `.github/workflows/pages.yml` automatically deploys the pure-static site via `.github/workflows/pages.yml` (`actions/deploy-pages@v4`).
+3. You can also trigger a manual deploy from **Actions → Deploy GitHub Pages → Run workflow**.
+
+## 3. Publish External Kernel Release (`jaon13/tinbox-kernels`)
 
 Linux guest kernels (`GPL-2.0-only`) are hosted separately from `jaon13/tinbox`:
 
-1. Create a public GitHub repo `jaon13/tinbox-kernels` containing:
-   - `configs/engine.config` (copy from `artifacts/engine-v1.config`)
-   - `configs/openvmm.config` (copy from `artifacts/openvmm-v1.config`)
-   - `scripts/sign_release.py` (copy from `scripts/kernel-release/sign_release.py`)
-   - `.github/workflows/release-kernels.yml` (copy from `scripts/kernel-release/release-kernels.yml`)
-2. Generate an **offline production Ed25519 keypair** (never reuse `dev-only-key.priv`!):
-   ```powershell
-   python scripts/kernel-release/sign_release.py --keygen --priv-out prod-kernel.priv --pub-out prod-kernel.pub
-   ```
-3. Add `prod-kernel.priv` content (64 lowercase hex chars) to `jaon13/tinbox-kernels` GitHub Secret `KERNEL_SIGNING_PRIVATE_KEY`, then store the offline key safely outside any repo.
-4. Push tag `kernels-v6.12.123-r1` on `jaon13/tinbox-kernels` (or run workflow dispatch) to build, sign, and publish the 8 release assets.
-5. Update `DEFAULT_KERNEL_RELEASE_PUBKEY_HEX` in [src/kernel.rs](../src/kernel.rs) with the production `prod-kernel.pub` hex and commit before tagging `v0.1.0`.
+- **`r1` (`kernels-v6.12.123-r1`)**: `vmlinux-engine-v1.elf` (WHPX) and `vmlinux-openvmm-v1.elf` (isolated OpenVMM).
+- **`r2` (`kernels-v6.12.123-r2`)**: adds **`vmlinux-openvmm-v2.elf`** (Shared OpenVMM VM default) + Ed25519 signature and SHA-256 manifest.
+
+Steps for publishing a new kernel release:
+
+1. Ensure `jaon13/tinbox-kernels` contains the matching kernel configs, `scripts/sign_release.py`, and `.github/workflows/release-kernels.yml`.
+2. Ensure the offline production Ed25519 private key is stored only in the `KERNEL_SIGNING_PRIVATE_KEY` GitHub Secret (never reuse `dev-only-key.priv`!).
+3. Push tag `kernels-v6.12.123-r2` on `jaon13/tinbox-kernels` (or run workflow dispatch) to build, sign, and publish release assets.
+4. Confirm `DEFAULT_KERNEL_RELEASE_PUBKEY_HEX` in `src/kernel/` matches the production public key before tagging `v0.3.0`.
 
 Detailed schema and key rotation steps: [scripts/kernel-release/HOSTING_GUIDE.md](../scripts/kernel-release/HOSTING_GUIDE.md).
 
-## 3. Publish `v0.1.0` GitHub Release (`jaon13/tinbox`)
+## 4. Publish `v0.3.0` GitHub Release (`jaon13/tinbox`)
 
-1. Tag and push `v0.1.0`:
+> **Pre-tag CI note**: Before tagging `v0.3.0`, ensure `.github/workflows/release.yml` builds **both** static musl guest binaries inside `build-init` and packages them into the Windows release ZIP:
+> - `artifacts/whpx-ctr-init` (from `artifacts/whpx_ctr_init.c`, Alpine 3.21 musl)
+> - `artifacts/tinbox-guestd` (static musl Rust build for the Shared OpenVMM VM)
+
+1. Tag and push `v0.3.0`:
    ```powershell
-   git tag v0.1.0
-   git push origin v0.1.0
+   git tag v0.3.0
+   git push origin v0.3.0
    ```
 2. `.github/workflows/release.yml` automatically:
-   - Builds static `musl` guest init (`whpx-ctr-init`) on `ubuntu-24.04`
+   - Builds static `musl` guest binaries (`whpx-ctr-init` and `tinbox-guestd`) on `ubuntu-24.04`
    - Runs `cargo fmt --all --check`, `clippy -D warnings`, `cargo test --workspace`, and `cargo build --release --workspace` on `windows-latest`
-   - Runs `scripts/build-release.ps1` to generate `dist/tinbox-v0.1.0-x86_64-pc-windows-msvc.zip` + `dist/SHA256SUMS`
+   - Runs `python scripts/build_release.py` to generate `dist/tinbox-v0.3.0-x86_64-pc-windows-msvc.zip` + `dist/SHA256SUMS` (including `tinbox-guestd`, `whpx-ctr-init`, and `skills/tinbox/SKILL.md`, strictly excluding `*.elf`, `*.priv`, and `openvmm.exe`)
    - Uploads `tinbox-release-unsigned` workflow artifact (for SignPath handoff)
-   - Publishes GitHub Release `v0.1.0`
+   - Publishes GitHub Release `v0.3.0`
+   - Runs `publish-crates` job (`CARGO_REGISTRY_TOKEN` secret) to publish `tinbox-proto`, `tinbox`, and `tinbox-ui` to `crates.io` in strict dependency order
 
-## 4. Free OSS Authenticode Code Signing (SignPath Foundation)
+## 5. Free OSS Authenticode Code Signing (SignPath Foundation)
 
-1. Once `jaon13/tinbox` is public with MFA enabled and at least one public release, apply at `https://signpath.org/terms` (Open Source program — free for OSI-licensed `MIT OR Apache-2.0` repos).
-2. After approval, configure SignPath project + GitHub Actions connector to consume the `tinbox-release-unsigned` artifact from `.github/workflows/release.yml` and attach the signed ZIP + updated `SHA256SUMS` to the GitHub Release.
-3. Update `InstallerSha256` in `packaging/winget/jaon13.tinbox/jaon13.tinbox.installer.yaml` to match the final signed ZIP.
+1. Configure the SignPath project + GitHub Actions connector to consume the `tinbox-release-unsigned` artifact from `.github/workflows/release.yml` and attach the signed ZIP + updated `SHA256SUMS` to the GitHub Release.
+2. Update `InstallerSha256` in `packaging/winget/jaon13.tinbox/jaon13.tinbox.installer.yaml` to match the final signed ZIP.
 
-## 5. Publish to `crates.io`
+## 6. Publish to `crates.io`
 
-Publish in dependency order (library/CLI first, GUI second):
+Publish in strict dependency order, waiting until `crates.io` indexes each crate (~1–2 min) before publishing the next:
 
 ```powershell
 cargo login
+cargo publish -p tinbox-proto
+# Wait until crates.io indexes tinbox-proto 0.3.0
 cargo publish -p tinbox
-# Wait until crates.io indexes tinbox 0.1.0 (~1-2 min)
+# Wait until crates.io indexes tinbox 0.3.0
 cargo publish -p tinbox-ui
 ```
 
 Local dry-run verification (before publishing):
 
 ```powershell
-cargo package -p tinbox --list --allow-dirty
-cargo package -p tinbox --allow-dirty
-cargo package -p tinbox-ui --list --allow-dirty
-# Note: `cargo package -p tinbox-ui` succeeds once `tinbox 0.1.0` is indexed on crates.io.
+cargo package -p tinbox-proto --allow-dirty
+cargo package -p tinbox --list --allow-dirty       # confirm skills/tinbox/SKILL.md is included
+cargo package -p tinbox-ui --list --allow-dirty    # confirm build.rs and assets/locales/*.json are included
 ```
 
-## 6. Submit WinGet Package (`winget-pkgs`)
+> **Note**: `crates.io` releases are immutable. Publish only from a clean, tagged `v0.3.0` commit after CI passes. `tinbox-guestd` is excluded from the workspace (`exclude = ["crates/tinbox-guestd"]`) and shipped as a static Linux musl binary in the GitHub Release ZIP instead.
 
-1. Update `InstallerSha256` in [jaon13.tinbox.installer.yaml](../packaging/winget/jaon13.tinbox/jaon13.tinbox.installer.yaml) to match the published GitHub Release ZIP (uppercase hex).
+## 7. Submit WinGet Package (`winget-pkgs`)
+
+1. Update `PackageVersion` and `InstallerSha256` in [jaon13.tinbox.installer.yaml](../packaging/winget/jaon13.tinbox/jaon13.tinbox.installer.yaml) to match the published GitHub Release ZIP (uppercase hex).
 2. Validate manifests locally:
    ```powershell
    winget validate --manifest packaging\winget\jaon13.tinbox
    ```
-3. Copy `packaging/winget/jaon13.tinbox/*.yaml` into `manifests/j/jaon13/tinbox/0.1.0/` in a fork of `microsoft/winget-pkgs` and open a PR.
+3. Copy `packaging/winget/jaon13.tinbox/*.yaml` into `manifests/j/jaon13/tinbox/0.3.0/` in a fork of `microsoft/winget-pkgs` and open a PR.

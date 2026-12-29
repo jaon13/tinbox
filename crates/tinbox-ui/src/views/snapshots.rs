@@ -5,11 +5,7 @@ use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, ScrollArea, St
 use crate::app::WhpxGuiApp;
 use crate::icons;
 use crate::model::{format_bytes, SnapshotEntry};
-use crate::theme::{
-    card_frame, icon_pill, ACCENT_BLUE, ACCENT_EMERALD, ACCENT_EMERALD_BG, ACCENT_INDIGO,
-    ACCENT_INDIGO_BG, ACCENT_SKY, ACCENT_SKY_BG, BG_PANEL, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY,
-    TEXT_SECONDARY,
-};
+use crate::theme::{card_frame, icon_pill};
 use crate::win_shell::open_in_explorer;
 
 /// Renders the Snapshots view with save toolbar, immutable template cards, and restore metrics.
@@ -25,8 +21,8 @@ pub fn render_snapshots_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     ui,
                     icons::SHIELD_CHECK,
                     "RESTORE VERIFIED",
-                    ACCENT_EMERALD,
-                    ACCENT_EMERALD_BG,
+                    crate::theme::palette().accent_emerald,
+                    crate::theme::palette().accent_emerald_bg,
                 );
                 ui.label(
                     RichText::new(format!(
@@ -39,7 +35,7 @@ pub fn render_snapshots_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     ))
                     .size(12.0)
                     .monospace()
-                    .color(TEXT_PRIMARY),
+                    .color(crate::theme::palette().text_primary),
                 );
             });
         });
@@ -47,8 +43,8 @@ pub fn render_snapshots_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
     }
 
     egui::Frame::new()
-        .fill(BG_PANEL)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+        .fill(crate::theme::palette().bg_panel)
+        .stroke(Stroke::new(1.0_f32, crate::theme::palette().border_subtle))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(14))
         .show(ui, |ui| {
@@ -62,15 +58,15 @@ pub fn render_snapshots_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     ))
                     .size(14.5)
                     .strong()
-                    .color(TEXT_PRIMARY),
+                    .color(crate::theme::palette().text_primary),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     icon_pill(
                         ui,
                         icons::SHIELD_CHECK,
                         "IMMUTABLE TEMPLATE CLONE",
-                        ACCENT_INDIGO,
-                        ACCENT_INDIGO_BG,
+                        crate::theme::palette().accent_indigo,
+                        crate::theme::palette().accent_indigo_bg,
                     );
                 });
             });
@@ -83,13 +79,13 @@ pub fn render_snapshots_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     ui.label(
                         RichText::new(app.i18n.t("snapshots.empty"))
                             .size(13.5)
-                            .color(TEXT_MUTED),
+                            .color(crate::theme::palette().text_muted),
                     );
                     ui.add_space(4.0);
                     ui.label(
                         RichText::new(app.i18n.t("snapshots.empty_hint"))
                             .size(12.0)
-                            .color(TEXT_MUTED),
+                            .color(crate::theme::palette().text_muted),
                     );
                 });
                 return;
@@ -117,17 +113,29 @@ fn render_save_bar(app: &mut WhpxGuiApp, ui: &mut Ui) {
                 )
                 .size(13.5)
                 .strong()
-                .color(TEXT_PRIMARY),
+                .color(crate::theme::palette().text_primary),
             );
             ui.separator();
-            ui.label(RichText::new("Image:").size(12.0).color(TEXT_SECONDARY));
+            ui.label(
+                RichText::new("Image:")
+                    .size(12.0)
+                    .color(crate::theme::palette().text_secondary),
+            );
             ui.add(
                 egui::TextEdit::singleline(&mut app.snapshot_view.new_image_ref)
                     .desired_width(150.0),
             );
-            ui.label(RichText::new("vCPU:").size(12.0).color(TEXT_SECONDARY));
+            ui.label(
+                RichText::new("vCPU:")
+                    .size(12.0)
+                    .color(crate::theme::palette().text_secondary),
+            );
             ui.add(egui::DragValue::new(&mut app.snapshot_view.new_cpus).range(1..=4));
-            ui.label(RichText::new("RAM (MiB):").size(12.0).color(TEXT_SECONDARY));
+            ui.label(
+                RichText::new("RAM (MiB):")
+                    .size(12.0)
+                    .color(crate::theme::palette().text_secondary),
+            );
             ui.add(
                 egui::DragValue::new(&mut app.snapshot_view.new_memory_mib)
                     .range(128..=1024)
@@ -141,7 +149,7 @@ fn render_save_bar(app: &mut WhpxGuiApp, ui: &mut Ui) {
                         .strong()
                         .color(Color32::WHITE),
                 )
-                .fill(ACCENT_BLUE)
+                .fill(crate::theme::palette().accent_blue)
                 .corner_radius(CornerRadius::same(7));
                 if ui.add(save_btn).clicked() {
                     app.trigger_save_snapshot(
@@ -163,15 +171,15 @@ fn render_snapshot_card(app: &mut WhpxGuiApp, ui: &mut Ui, snap: &SnapshotEntry)
                 RichText::new(format!("{}  {}", icons::CAMERA, snap.name))
                     .size(14.5)
                     .strong()
-                    .color(TEXT_PRIMARY),
+                    .color(crate::theme::palette().text_primary),
             );
             if let Some(meta) = &snap.meta {
                 icon_pill(
                     ui,
                     icons::CPU,
                     &format!("{} vCPU · {} MiB", meta.cpus, meta.memory_mib),
-                    ACCENT_SKY,
-                    ACCENT_SKY_BG,
+                    crate::theme::palette().accent_sky,
+                    crate::theme::palette().accent_sky_bg,
                 );
             }
             if snap.sha256_present {
@@ -179,8 +187,8 @@ fn render_snapshot_card(app: &mut WhpxGuiApp, ui: &mut Ui, snap: &SnapshotEntry)
                     ui,
                     icons::SHIELD_CHECK,
                     "SHA-256 VERIFIED",
-                    ACCENT_EMERALD,
-                    ACCENT_EMERALD_BG,
+                    crate::theme::palette().accent_emerald,
+                    crate::theme::palette().accent_emerald_bg,
                 );
             }
 
@@ -194,7 +202,7 @@ fn render_snapshot_card(app: &mut WhpxGuiApp, ui: &mut Ui, snap: &SnapshotEntry)
                     .strong()
                     .color(Color32::WHITE),
                 )
-                .fill(ACCENT_EMERALD.linear_multiply(0.8))
+                .fill(crate::theme::palette().accent_emerald.linear_multiply(0.8))
                 .corner_radius(CornerRadius::same(7));
                 if ui.add(restore_btn).clicked() {
                     app.trigger_restore_snapshot(snap.dir.clone());
@@ -222,7 +230,7 @@ fn render_snapshot_card(app: &mut WhpxGuiApp, ui: &mut Ui, snap: &SnapshotEntry)
                 ))
                 .size(11.5)
                 .monospace()
-                .color(TEXT_SECONDARY),
+                .color(crate::theme::palette().text_secondary),
             );
         });
 
@@ -236,7 +244,7 @@ fn render_snapshot_card(app: &mut WhpxGuiApp, ui: &mut Ui, snap: &SnapshotEntry)
                 ))
                 .size(11.0)
                 .monospace()
-                .color(TEXT_MUTED),
+                .color(crate::theme::palette().text_muted),
             );
         }
     });

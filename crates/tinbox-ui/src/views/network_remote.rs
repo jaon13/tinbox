@@ -92,6 +92,8 @@ pub fn build_remote_network_topology(snapshot: &RemoteDockerSnapshot) -> Network
             status: ctr.status.clone(),
             in_mesh: has_user_net,
             internal_only: ext_ports.is_empty(),
+            is_shared_vm: false,
+            is_isolated_vm: false,
             ext_ports,
             int_ports: ctr.exposed_ports.clone(),
         });

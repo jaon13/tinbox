@@ -179,6 +179,7 @@ extern "system" {
     pub fn GetCursorPos(pt: *mut Point) -> i32;
     pub fn SetForegroundWindow(hwnd: Hwnd) -> i32;
     pub fn FindWindowW(cls: *const u16, title: *const u16) -> Hwnd;
+    pub fn GetWindowThreadProcessId(hwnd: Hwnd, lpdw_process_id: *mut u32) -> u32;
     pub fn ShowWindow(hwnd: Hwnd, cmd: i32) -> i32;
     fn GetDC(hwnd: Hwnd) -> Hdc;
     fn ReleaseDC(hwnd: Hwnd, hdc: Hdc) -> i32;
@@ -393,16 +394,4 @@ pub fn register_tray_host_window(
         return Err("CreateWindowExW failed for tray window".to_owned());
     }
     Ok((h_inst, hwnd))
-}
-
-pub fn nudge_window_by_title(title: &str) {
-    let title_w = to_wide_null(title);
-    // SAFETY: `title_w` is NUL-terminated UTF-16; null class name matches any window class.
-    let hwnd = unsafe { FindWindowW(ptr::null(), title_w.as_ptr()) };
-    if !hwnd.is_null() {
-        // SAFETY: `hwnd` was returned by `FindWindowW` as an existing window handle.
-        let _ = unsafe { ShowWindow(hwnd, SW_RESTORE) };
-        // SAFETY: Brings the unhidden Tinbox window to foreground.
-        let _ = unsafe { SetForegroundWindow(hwnd) };
-    }
 }

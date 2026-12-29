@@ -8,13 +8,10 @@ use eframe::egui::{
 };
 
 use crate::app::WhpxGuiApp;
-use crate::theme::{
-    ACCENT_AMBER, ACCENT_BLUE, ACCENT_EMERALD, ACCENT_RED, BG_CARD, BG_CODE, BORDER_SUBTLE,
-    TEXT_MUTED,
-};
+
 use crate::views::network_draw::{
     draw_below_line_label, draw_blade, draw_dashed_rect, draw_metrics_box, draw_orthogonal_arrow,
-    draw_poptip, draw_port_dot, draw_rj45_socket,
+    draw_poptip, draw_port_dot, draw_rj45_socket, BladeLabels,
 };
 use crate::views::network_model::{LinkKind, NetworkTopology, PortLink};
 use crate::views::network_shared::{
@@ -26,14 +23,14 @@ use crate::views::network_shared::{
 #[must_use]
 pub fn link_color(kind: LinkKind, status: &str) -> Color32 {
     match kind {
-        LinkKind::Conflict => ACCENT_RED,
-        LinkKind::External => ACCENT_BLUE,
-        LinkKind::Exec => ACCENT_AMBER,
+        LinkKind::Conflict => crate::theme::palette().accent_red,
+        LinkKind::External => crate::theme::palette().accent_blue,
+        LinkKind::Exec => crate::theme::palette().accent_amber,
         LinkKind::Internal => {
             if status == "running" {
-                ACCENT_EMERALD
+                crate::theme::palette().accent_emerald
             } else {
-                TEXT_MUTED
+                crate::theme::palette().text_muted
             }
         }
     }
@@ -57,7 +54,7 @@ fn link_highlighted(app: &WhpxGuiApp, link: &PortLink, has_sel: bool) -> bool {
 
 /// Renders the interactive 4-layer `Network` switch canvas inside a horizontal `ScrollArea`.
 pub fn render_switch_canvas(app: &mut WhpxGuiApp, topo: &NetworkTopology, ui: &mut Ui) {
-    let blade_w = 184.0_f32;
+    let blade_w = 200.0_f32;
     let blade_gap = 16.0_f32;
     let pad_x = 24.0_f32;
     let mesh_count = topo.blades.iter().filter(|b| b.in_mesh).count();
@@ -89,8 +86,8 @@ pub fn render_switch_canvas(app: &mut WhpxGuiApp, topo: &NetworkTopology, ui: &m
     };
 
     let bg_frame = egui::Frame::new()
-        .fill(BG_CODE)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+        .fill(crate::theme::palette().bg_code)
+        .stroke(Stroke::new(1.0_f32, crate::theme::palette().border_subtle))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(12));
 
@@ -118,8 +115,11 @@ pub fn render_switch_canvas(app: &mut WhpxGuiApp, topo: &NetworkTopology, ui: &m
                 painter.rect(
                     host_rect,
                     CornerRadius::same(10),
-                    BG_CARD,
-                    Stroke::new(1.2_f32, ACCENT_BLUE.linear_multiply(0.5)),
+                    crate::theme::palette().bg_card,
+                    Stroke::new(
+                        1.2_f32,
+                        crate::theme::palette().accent_blue.linear_multiply(0.5),
+                    ),
                     StrokeKind::Inside,
                 );
                 painter.text(
@@ -127,11 +127,11 @@ pub fn render_switch_canvas(app: &mut WhpxGuiApp, topo: &NetworkTopology, ui: &m
                     Align2::LEFT_TOP,
                     &topo.host_title,
                     FontId::proportional(13.0),
-                    ACCENT_BLUE,
+                    crate::theme::palette().accent_blue,
                 );
 
                 let blade_y = origin.y + 248.0;
-                let blade_h = 92.0;
+                let blade_h = 96.0;
                 let mut blade_rect_map: HashMap<String, Rect> = HashMap::new();
                 for (i, b) in topo.blades.iter().enumerate() {
                     let bx = origin.x + pad_x + i as f32 * (blade_w + blade_gap);
@@ -153,7 +153,9 @@ pub fn render_switch_canvas(app: &mut WhpxGuiApp, topo: &NetworkTopology, ui: &m
                     draw_dashed_rect(
                         &painter,
                         mesh_box,
-                        ACCENT_EMERALD.linear_multiply(if has_sel { 0.22 } else { 0.50 }),
+                        crate::theme::palette()
+                            .accent_emerald
+                            .linear_multiply(if has_sel { 0.22 } else { 0.50 }),
                         1.2,
                     );
                 }
@@ -189,7 +191,11 @@ pub fn render_switch_canvas(app: &mut WhpxGuiApp, topo: &NetworkTopology, ui: &m
                 for (i, hp) in topo.host_ports.iter().enumerate() {
                     let sx = host_rect.min.x + 50.0 + i as f32 * 70.0;
                     host_port_x.insert(hp.host_port, sx);
-                    let base_col = if hp.conflict { ACCENT_RED } else { ACCENT_BLUE };
+                    let base_col = if hp.conflict {
+                        crate::theme::palette().accent_red
+                    } else {
+                        crate::theme::palette().accent_blue
+                    };
                     let linked_hi = topo
                         .links
                         .iter()
@@ -222,7 +228,7 @@ pub fn render_switch_canvas(app: &mut WhpxGuiApp, topo: &NetworkTopology, ui: &m
                     draw_rj45_socket(
                         &painter,
                         Pos2::new(con_x, socket_y),
-                        ACCENT_AMBER,
+                        crate::theme::palette().accent_amber,
                         "CON",
                         "19001",
                         false,
@@ -384,6 +390,11 @@ pub fn render_switch_canvas(app: &mut WhpxGuiApp, topo: &NetworkTopology, ui: &m
                 );
 
                 // Layer 3: Container blades (outer outline visibly preserved when dimmed)
+                let blade_labels = BladeLabels {
+                    internal_only: app.i18n.t("network.blade.isolated"),
+                    isolated_vm: app.i18n.t("network.badge_isolated"),
+                    br0: app.i18n.t("network.br0_label"),
+                };
                 let mut blade_hits: Vec<(Rect, String)> = Vec::new();
                 for b in &topo.blades {
                     let Some(&rect) = blade_rect_map.get(&b.id) else {
@@ -392,14 +403,7 @@ pub fn render_switch_canvas(app: &mut WhpxGuiApp, topo: &NetworkTopology, ui: &m
                     let is_sel =
                         app.network_view.selected_blade_id.as_deref() == Some(b.id.as_str());
                     let is_hi = blade_highlighted(app, topo, &b.id, has_sel);
-                    draw_blade(
-                        &painter,
-                        rect,
-                        b,
-                        is_sel,
-                        is_hi,
-                        app.i18n.t("network.blade.isolated"),
-                    );
+                    draw_blade(&painter, rect, b, is_sel, is_hi, &blade_labels);
                     blade_hits.push((rect, b.id.clone()));
                 }
 

@@ -1,8 +1,7 @@
 //! Engine store readers and background worker tasks for non-blocking GUI actions.
 
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
@@ -12,6 +11,8 @@ use tinbox::container::{
 };
 use tinbox::exec::{exec_in_container, ExecOptions};
 use tinbox::kernel::kernel_status;
+use tinbox::oci::auth::RegistryAuthEntry;
+use tinbox::oci::search::{RegistrySearchHit, RegistryTagList};
 use tinbox::oci::store::ImageStore;
 use tinbox::remote_docker::{
     fetch_remote_snapshot, test_remote_host, RemoteDockerSnapshot, RemoteHostProbe,
@@ -23,10 +24,22 @@ use tinbox::vmm::openvmm_snapshot::{
     SnapshotMetadata, SnapshotRestoreReport, SNAPSHOT_META_FILENAME,
 };
 
-use crate::model::{EngineSnapshot, NewContainerForm, SelectedContainerDetails, SnapshotEntry};
+use crate::model::{
+    EngineSnapshot, NewContainerForm, SelectedContainerDetails, SharedVmContainerView,
+    SharedVmStatusView, SnapshotEntry,
+};
 pub use crate::ops_actions::{
     action_build_image, action_fetch_kernel, action_pull_image, action_remove_image,
     action_restore_snapshot, action_save_snapshot, action_set_kernel,
+};
+pub use crate::ops_registry::{
+    action_list_tags, action_registry_login, action_registry_logout, action_search_registry,
+    load_registry_accounts,
+};
+use crate::ops_vm::hidden_command;
+pub use crate::ops_vm::{
+    action_vm_restart, action_vm_start, action_vm_stop, locate_cli_binary,
+    query_shared_vm_containers, query_shared_vm_status,
 };
 
 /// Result delivered asynchronously from a background engine worker thread to the GUI.
@@ -54,6 +67,30 @@ pub enum WorkerEvent {
     RemoteSnapshotLoaded {
         name: String,
         result: Result<RemoteDockerSnapshot, String>,
+    },
+    SharedVmPolled {
+        status: SharedVmStatusView,
+        containers: Vec<SharedVmContainerView>,
+    },
+    SharedVmActionFinished {
+        text: String,
+        is_error: bool,
+        status: Option<SharedVmStatusView>,
+    },
+    RegistrySearchFinished {
+        registry: String,
+        query: String,
+        result: Result<Vec<RegistrySearchHit>, String>,
+    },
+    RegistryTagsFinished {
+        repo_key: String,
+        result: Result<RegistryTagList, String>,
+    },
+    RegistryLoginFinished {
+        message: String,
+        is_error: bool,
+        clear_password: bool,
+        accounts: Vec<RegistryAuthEntry>,
     },
 }
 
@@ -109,39 +146,6 @@ impl AsyncWorker {
     }
 }
 
-/// Locates the sibling `tinbox.exe` CLI binary next to `tinbox-ui.exe` (or under `target/`).
-#[must_use]
-pub fn locate_cli_binary(engine_root: &Path) -> PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let sibling = dir.join("tinbox.exe");
-            if sibling.is_file() {
-                return sibling;
-            }
-        }
-        if let Ok(canon) = std::fs::canonicalize(&exe) {
-            if let Some(dir) = canon.parent() {
-                let sibling = dir.join("tinbox.exe");
-                if sibling.is_file() {
-                    return sibling;
-                }
-            }
-        }
-    }
-    let root_bin = engine_root.join("tinbox.exe");
-    if root_bin.is_file() {
-        return root_bin;
-    }
-    let release = engine_root
-        .join("target")
-        .join("release")
-        .join("tinbox.exe");
-    if release.is_file() {
-        return release;
-    }
-    engine_root.join("target").join("debug").join("tinbox.exe")
-}
-
 /// Refreshes all live engine state from `.cache/` stores.
 #[must_use]
 pub fn load_engine_snapshot(engine_root: &Path) -> EngineSnapshot {
@@ -158,6 +162,7 @@ pub fn load_engine_snapshot(engine_root: &Path) -> EngineSnapshot {
 
     EngineSnapshot {
         containers,
+        shared_containers: Vec::new(),
         stacks,
         images,
         snapshots,
@@ -241,32 +246,25 @@ pub fn load_stack_logs(engine_root: &Path, project: &str) -> String {
     }
 }
 
-/// Launches a detached container using the sibling `tinbox.exe` CLI so the background
-/// supervisor remains lightweight and free of GUI DLLs.
-pub fn launch_detached_via_cli(
-    engine_root: &Path,
-    form: &NewContainerForm,
-) -> Result<String, String> {
-    let cli = locate_cli_binary(engine_root);
-    if !cli.is_file() {
-        return Err(format!("tinbox.exe not found at '{}'", cli.display()));
+/// Builds `tinbox.exe run -d ...` CLI arguments for Shared VM (default) or Isolated VM mode.
+#[must_use]
+pub fn build_run_args(form: &NewContainerForm) -> Vec<String> {
+    let mut args: Vec<String> = vec!["run".to_owned(), "-d".to_owned()];
+    if form.isolate {
+        args.push("--isolate".to_owned());
+        args.push("--backend".to_owned());
+        args.push(form.backend.as_str().to_owned());
+        args.push("--cpus".to_owned());
+        args.push(form.cpus.to_string());
+        args.push("--memory".to_owned());
+        args.push(form.memory_mib.to_string());
+        if form.enable_net {
+            args.push("--net".to_owned());
+        }
     }
-    let mut args: Vec<String> = vec![
-        "run".to_owned(),
-        "-d".to_owned(),
-        "--backend".to_owned(),
-        form.backend.as_str().to_owned(),
-        "--cpus".to_owned(),
-        form.cpus.to_string(),
-        "--memory".to_owned(),
-        form.memory_mib.to_string(),
-    ];
     if !form.name.trim().is_empty() {
         args.push("--name".to_owned());
         args.push(form.name.trim().to_owned());
-    }
-    if form.enable_net {
-        args.push("--net".to_owned());
     }
     for port in form
         .ports
@@ -306,6 +304,20 @@ pub fn launch_detached_via_cli(
         args.push("-c".to_owned());
         args.push(form.cmd.trim().to_owned());
     }
+    args
+}
+
+/// Launches a detached container using the sibling `tinbox.exe` CLI so the background
+/// supervisor remains lightweight and free of GUI DLLs.
+pub fn launch_detached_via_cli(
+    engine_root: &Path,
+    form: &NewContainerForm,
+) -> Result<String, String> {
+    let cli = locate_cli_binary(engine_root);
+    if !cli.is_file() {
+        return Err(format!("tinbox.exe not found at '{}'", cli.display()));
+    }
+    let args = build_run_args(form);
 
     let out = hidden_command(&cli)
         .current_dir(engine_root)
@@ -323,17 +335,6 @@ pub fn launch_detached_via_cli(
     }
     let id = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     Ok(format!("Started container {id}"))
-}
-
-fn hidden_command(program: &Path) -> Command {
-    let mut cmd = Command::new(program);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
-    }
-    cmd
 }
 
 /// Deploys a Compose stack via sibling `tinbox.exe compose up`.
@@ -439,4 +440,60 @@ pub fn action_fetch_remote_snapshot(worker: &AsyncWorker, cfg: RemoteHostConfig)
             eprintln!("GUI worker channel closed: {err}");
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tinbox::vmm::VmmBackend;
+
+    #[test]
+    fn build_run_args_defaults_to_shared_vm_without_isolate_flags() {
+        let form = NewContainerForm::default();
+        let args = build_run_args(&form);
+        assert_eq!(args, vec!["run", "-d", "alpine:latest"]);
+        assert!(!args.iter().any(|a| a == "--isolate"));
+        assert!(!args.iter().any(|a| a == "--backend"));
+        assert!(!args.iter().any(|a| a == "--cpus"));
+        assert!(!args.iter().any(|a| a == "--memory"));
+        assert!(!args.iter().any(|a| a == "--net"));
+    }
+
+    #[test]
+    fn build_run_args_includes_vm_flags_only_when_isolated() {
+        let form = NewContainerForm {
+            name: "demo".to_owned(),
+            image: "nginx:alpine".to_owned(),
+            isolate: true,
+            backend: VmmBackend::OpenVmm,
+            cpus: 2,
+            memory_mib: 512,
+            enable_net: true,
+            cmd: "echo hi".to_owned(),
+            ..NewContainerForm::default()
+        };
+        let args = build_run_args(&form);
+        assert_eq!(
+            args,
+            vec![
+                "run",
+                "-d",
+                "--isolate",
+                "--backend",
+                "openvmm",
+                "--cpus",
+                "2",
+                "--memory",
+                "512",
+                "--net",
+                "--name",
+                "demo",
+                "nginx:alpine",
+                "--",
+                "/bin/sh",
+                "-c",
+                "echo hi",
+            ]
+        );
+    }
 }

@@ -1,8 +1,8 @@
 # tinbox
 
-**Lightweight native Windows microVM container engine** — built in Rust on Windows Hypervisor Platform (`WHPX`) and Microsoft `OpenVMM`, with OCI Registry v2 pull, a pure-Rust `EROFS` image builder, Compose mesh networking, a Lazydocker-style TUI, and an OrbStack-style desktop GUI.
+**Lightweight native Windows microVM container engine** — built in Rust on Windows Hypervisor Platform (`WHPX`) and Microsoft `OpenVMM`, featuring a persistent **Shared OpenVMM VM** default (`br0/veth` faster than WSL2, **139 MB RAM** for 5 containers), OCI Registry search & auto-pull, a pure-Rust `EROFS` image builder, a standard **MCP stdio server** (`tinbox mcp`), a Lazydocker-style TUI, and an OrbStack-style desktop GUI with Dark/Light themes and 5 languages.
 
-Dual-licensed under **`MIT OR Apache-2.0`** ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
+Dual-licensed under **`MIT OR Apache-2.0`** ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)) · **Windows 10/11 (x64)** · **MCP `2025-03-26`** · **[Official Site (GitHub Pages)](https://jaon13.github.io/tinbox/)**
 
 > **External Kernel Notice**: No `GPL-2.0-only` Linux kernel binary is bundled in this repository. `tinbox` runs Linux kernels across the hypervisor boundary as an external runtime dependency. See [External Runtime & License Boundary](#external-runtime--license-boundary) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
@@ -15,47 +15,79 @@ flowchart LR
     CLI["tinbox CLI"] --> CORE["tinbox core (Rust)"]
     TUI["tinbox tui (ratatui)"] --> CORE
     GUI["tinbox-ui (egui/eframe)"] --> CORE
-    CORE --> OCI["OCI v2 Pull + Parallel zlib-rs EROFS"]
-    CORE --> WHPX["WHPX Backend (1-vCPU fast boot)"]
-    CORE --> OVMM["OpenVMM Backend (SMP, ttrpc snapshot, disk)"]
-    WHPX --> GUEST["External Linux 6.12.123 LTS (GPL-2.0-only)"]
-    OVMM --> GUEST
+    MCP["tinbox mcp (JSON-RPC 2.0)"] --> CORE
+    PIPE["Docker Pipe API v1.45"] --> CORE
+
+    CORE --> OCI["OCI v2 Pull + Search + Auth<br/>Parallel zlib-rs EROFS Builder"]
+    CORE --> SVM["Shared OpenVMM VM (default)<br/>\\.\pipe\tinbox_shared_vm"]
+    CORE --> ISO["Isolated MicroVM (--isolate)<br/>WHPX / OpenVMM"]
+
+    SVM --> GUESTD["tinbox-guestd (musl) + Linux br0/veth<br/>vmlinux-openvmm-v2.elf (external)"]
+    ISO --> INIT["whpx-ctr-init (musl)<br/>vmlinux-engine-v1 / openvmm-v1 (external)"]
 ```
+
+- **Shared OpenVMM VM (default)**: boots one lightweight OpenVMM Linux VM managed by `tinbox __vm-daemon` (`SingleInstanceGuard` mutex prevents cold-start races). All containers share one Linux kernel with isolated namespaces, `br0/veth` bridge networking, dynamic `-p` host port forwards, and idle auto-stop. See [docs/SHARED_VM.md](docs/SHARED_VM.md).
+- **Isolated MicroVM (`--isolate`)**: runs a dedicated per-container hypervisor sandbox on `--backend whpx` or `--backend openvmm` when strong kernel-level isolation or CoW VM snapshots are desired.
 
 ## Key Features
 
-- **Dual native VMM backends**:
-  - `--backend whpx`: minimal direct-boot WHPX engine with `virtio-blk`, `virtio-fs`, `virtio-vsock`, `virtio-net` (`smoltcp`), and pure-Rust `ext2` block volumes.
-  - `--backend openvmm`: Microsoft `OpenVMM v0.6.0` (MIT) SMP backend with ACPI/PCI, VMBus `--disk`, `consomme` NAT, `ttrpc` `SaveVM`/`RestoreVM` snapshots, and 3-step graceful shutdown.
-- **Fast OCI → EROFS pipeline**: parallel layer decompression with `flate2` (`zlib-rs` SIMD) and overlapped SHA-256 verification.
-- **Docker-compatible workflow**: `pull`, `images`, `rmi`, `build` (multi-stage `Dockerfile` + `.cache/build-cache/`), `run` (`-it`, `-d`, `--name`, `-e`, `-w`, `-u`, `-v`, `-p`, `--net`, `--rm`, `--restart`), `start`, `restart`, `exec`, `ps`, `logs`, `stop`, `rm`, `inspect`, `stats`, `volume`, `compose` (private mesh + DNS), `snapshot`, `daemon`, and `kernel`.
-- **Docker-compatible Named Pipe API (`v1.45`)**: point Docker clients/SDKs at `npipe:////./pipe/tinbox_engine` (current-user SDDL ACL), with optional `--docker-compat` mirroring on `\\.\pipe\docker_engine`.
-- **Two native UIs**:
+- **Shared OpenVMM VM + Isolated MicroVM modes**:
+  - `tinbox vm status|start|stop|restart [--json]` manages the persistent Shared VM.
+  - `--isolate` runs standalone microVMs on `WHPX` (1-vCPU fast boot, `virtio-blk`, `virtio-fs`, `virtio-vsock`, `virtio-net` `smoltcp`, pure-Rust `ext2`) or Microsoft `OpenVMM` (SMP, ACPI/PCI, VMBus `--disk`, `consomme` NAT, `ttrpc` `SaveVM`/`RestoreVM` snapshots).
+- **OCI Registry UX & Parallel `EROFS` Pipeline**:
+  - Auto-pull (`--pull missing|always|never`) integrated across `run`, `compose up`, and `build FROM`.
+  - Neutral on-demand search (`tinbox search` for `docker.io` and `quay.io`), OCI Distribution v2 tag listing, and local-only credentials (`tinbox login` / `logout` backed by `~/.tinbox/auth.json` with read-only `~/.docker/config.json` fallback). See [docs/REGISTRY_SECURITY.md](docs/REGISTRY_SECURITY.md).
+  - Parallel layer decompression with `flate2` (`zlib-rs` SIMD) and overlapped SHA-256 verification.
+- **Standard MCP stdio Server (`tinbox mcp`) + Agent Skill**:
+  - Pure-Rust, zero-extra-dependency newline-delimited JSON-RPC 2.0 server supporting MCP `2025-03-26` and `2024-11-05`.
+  - Exposes **14 tools** (read/write hints annotated), **4 read-only resources** (`tinbox://status`, `tinbox://containers`, `tinbox://images`, `tinbox://stacks`), and **4 workflow prompts** (`debug-container`, `deploy-compose`, `vm-health-check`, `choose-isolation-mode`), plus the bundled Agent Skill ([skills/tinbox/SKILL.md](skills/tinbox/SKILL.md)) for Antigravity, Cursor, Claude Desktop, Claude Code, VS Code, Windsurf, and Codex. Run `tinbox mcp --print-config` for a ready-to-paste snippet. See [docs/MCP.md](docs/MCP.md).
+- **Docker-Compatible CLI & Named Pipe API (`v1.45`)**:
+  - `pull`, `search`, `login`, `logout`, `images`, `rmi`, `build` (multi-stage `Dockerfile`), `run` (`-it`, `-d`, `--rm`, `--restart`, `--pull`, `--isolate`, `-e`, `-w`, `-u`, `-v`, `-p`, `--net`), `start`, `restart`, `exec`, `ps`, `logs`, `stop`, `rm`, `inspect`, `stats`, `volume`, `compose`, `snapshot`, `daemon`, `vm`, `mcp`, `kernel`, and `tui`.
+  - Point Docker clients/SDKs at `npipe:////./pipe/tinbox_engine` (current-user SDDL ACL), with optional `--docker-compat` mirroring on `\\.\pipe\docker_engine`.
+- **Two Native UIs**:
   - `tinbox tui`: Lazydocker-style terminal dashboard (`ratatui 0.29` + `crossterm`).
-  - `tinbox-ui`: OrbStack-style native Windows desktop app (`egui`/`eframe 0.31`, Phosphor Icons Regular MIT) with Windows system tray, `HKCU\...\Run` auto-start, `--minimized` launch, a 4-layer container-edge-dot **Network** topology view (with optional read-only remote SSH Docker host inspection), and a **Settings** view.
-- **Verified compatibility**: tested with `alpine:latest`, `redis:7-alpine`, `python:3.12-slim` (Debian glibc 2.41), `node:22-alpine`, and `postgres:16-alpine` (non-root UID 70 + persistent volume).
+  - `tinbox-ui`: OrbStack-style native Windows desktop app (`egui`/`eframe 0.31`, `windows_subsystem = "windows"`, Win32 `SingleInstanceGuard`, Phosphor Icons Regular MIT) featuring live **Dark / Light / System** themes, **5 languages** (`en`, `ko`, `es`, `zh-CN`, `ja`), **4-tab Settings** (`General`, `Engine`, `Registry`, `Advanced`) with all-tabs search and source-transparency security card, **Images** Quick Picks & registry search with neutral monogram badges (`D`, `G`, `Q`, `R`), a 4-layer container-edge-dot **Network** topology view (plus read-only SSH remote Docker host inspection), system tray (`Open Tinbox`, `Stop All`, `Quit Tinbox`), and `HKCU\...\Run` auto-start.
 
-## Measured Benchmarks (Windows 11, WHPX / OpenVMM)
+## Measured Benchmarks (Windows 11, Idle `v0.3.0` vs WSL2 `6.18.58.1`)
+
+Measured with `target\release\tinbox.exe` (Shared OpenVMM VM) at idle host CPU (`3% -> 12%`):
+
+| Metric | `tinbox v0.3.0` (Shared VM) | WSL2 (`6.18.58.1`) | Notes |
+|---|---:|---:|---|
+| Container↔Container `br0/veth` 64 MiB (10×) | **12,883.2 / 10,796.9 MiB/s** | 9,894.5 / 8,724.0 MiB/s | Peak / median |
+| Container↔Container `br0/veth` 256 MiB (10×) | **11,851.0 / 10,029.6 MiB/s** | 9,847.1 / 9,527.4 MiB/s | Peak / median |
+| Container↔Container `br0/veth` RTT (`p50` / `p95`) | **0.040 / 0.138 ms** | 0.045 / 0.128 ms | TCP loopback across bridge |
+| Host Dynamic `-p` 64 MiB (5×) | **379.2 / 343.3 MiB/s** | 265.0 / 250.0 MiB/s | Peak / median |
+| 5 Running Containers Total Host RAM | **139.34 MB** | WSL2 VM (~400+ MB+) | Guest reported `74 / 2048 MiB` |
+| `exec` (`echo`, 10×) | **18.5 ms avg** (`18.1 ms` med) | — | `10/10` ok, `exit 42` `5/5` |
+| `tinbox vm stop` | **12.5 ms** | — | Clean teardown, 0 new zombies |
+| MCP stdio overhead | `init` **7.13 ms** · `tools/list` **0.37 ms** | — | `tinbox_ps` **2.34 ms** · `tinbox_exec` **35.25 ms** |
+
+Additional isolated microVM & build highlights:
 
 | Metric | Result | Notes |
 |---|---|---|
 | Minimal WHPX cold boot (P50) | **115.78 ms** | Uncompressed ELF `vmlinux` + immutable `EROFS` |
-| CoW VM snapshot restore (P50) | **22.86 ms** (WHPX) / **33.30 ms** (OpenVMM 1 vCPU) | Template SHA-256 unchanged |
-| `EROFS` build (`redis:7-alpine`) | **118.35 ms** (1.95×) | Parallel `zlib-rs` SIMD layers |
-| `EROFS` build (`python:3.12-slim`) | **476.79 ms** (1.35×) | Debian glibc 2.41 |
-| `EROFS` build (`node:22-alpine`) | **807.49 ms** (1.32×) | Multi-layer image |
-| `EROFS` build (`postgres:16-alpine`) | **1,351.41 ms** (1.24×) | Warm re-pull fast-path: `0.0 ms` |
-| Compose DNS cold #1 (OpenVMM↔OpenVMM) | **30.41 ms** (33.74×) | Blocking `AF_UNIX` + readiness gate |
-| Compose DNS P50 (`N=10`) | **13.21 ms** | Mixed DNS cold #1: **8.81 ms** |
-| `exec` round-trip latency | **4.48–4.68 ms** | `WHPX-EXEC/1` loopback TCP |
-| `OpenVMM` 4-vCPU scaling | **3.73×** | `consomme` RTT P50 **6.18 ms**, peak **49.27 MiB/s** |
-| `OverlayFS/EROFS` (`1,000×64B`) | **20.09 ms** | vs WSL2 9P baseline |
+| CoW VM snapshot restore (P50) | **22.86 ms** (WHPX) / **33.30 ms** (OpenVMM) | Template SHA-256 unchanged |
+| Parallel `EROFS` build (`redis:7-alpine`) | **118.35 ms** (1.95×) | `flate2` `zlib-rs` SIMD layers |
+| Parallel `EROFS` build (`python:3.12-slim`) | **476.79 ms** (1.35×) | Debian glibc 2.41 |
+| Compose DNS P50 (`N=10`, OpenVMM↔OpenVMM) | **13.21 ms** | Cold #1: `30.41 ms` |
 
 ## Desktop GUI Preview (`tinbox-ui`)
 
-| Containers | Compose Stacks | Network | Snapshots & Command Palette | Settings |
-|---|---|---|---|---|
-| ![Tinbox Containers](docs/screenshots/gui_containers.png) | ![Tinbox Compose](docs/screenshots/gui_compose_split.png) | ![Tinbox Network](docs/screenshots/gui_network.png) | ![Tinbox Snapshots](docs/screenshots/gui_snapshots_palette.png) | ![Tinbox Settings](docs/screenshots/gui_settings.png) |
+### Dark Theme (6 Views)
+
+| Containers | Images & Registry Search | Compose Stacks |
+|---|---|---|
+| ![Tinbox Containers Dark](docs/screenshots/gui_containers.png) | ![Tinbox Images Dark](docs/screenshots/gui_images.png) | ![Tinbox Compose Dark](docs/screenshots/gui_compose_split.png) |
+| **Network Topology** | **Snapshots & Command Palette** | **4-Tab Settings** |
+| ![Tinbox Network Dark](docs/screenshots/gui_network.png) | ![Tinbox Snapshots Dark](docs/screenshots/gui_snapshots_palette.png) | ![Tinbox Settings Dark](docs/screenshots/gui_settings.png) |
+
+### Light Theme
+
+| Images & Registry Search (Light) | 4-Tab Settings (Light) |
+|---|---|
+| ![Tinbox Images Light](docs/screenshots/light/gui_images.png) | ![Tinbox Settings Light](docs/screenshots/light/gui_settings.png) |
 
 ## Quickstart
 
@@ -63,55 +95,72 @@ flowchart LR
 
 - Windows 10/11 (x64) with **Windows Hypervisor Platform** enabled
 - Rust stable toolchain (`cargo`, `rustfmt`, `clippy`)
-- External Linux guest kernels placed under `artifacts/` (or configured via `tinbox kernel set` / `fetch`):
-  - `artifacts/vmlinux-engine-v1.elf` (WHPX backend)
-  - `artifacts/vmlinux-openvmm-v1.elf` (OpenVMM backend)
-  - `artifacts/whpx-ctr-init` (guest init binary)
-- Optional: `bin/openvmm.exe` (Microsoft OpenVMM `v0.6.0`, MIT) for `--backend openvmm`
+- External Linux guest kernels under `artifacts/` (or configured via `tinbox kernel set` / `fetch`):
+  - `artifacts/vmlinux-openvmm-v2.elf` (default Shared OpenVMM VM)
+  - `artifacts/vmlinux-openvmm-v1.elf` (isolated OpenVMM backend)
+  - `artifacts/vmlinux-engine-v1.elf` (isolated WHPX backend)
+  - `artifacts/tinbox-guestd` (Shared VM guest daemon binary, static musl)
+  - `artifacts/whpx-ctr-init` (isolated guest init binary, static musl)
+- Optional: `bin/openvmm.exe` (Microsoft OpenVMM `v0.6.0`, MIT)
 
-### Build
+### Install (`crates.io`) or Build from Source
 
 ```powershell
+# Once v0.3.0 is published on crates.io:
+cargo install tinbox
+cargo install tinbox-ui
+
+# Or build locally from source:
 cargo build --release --workspace
 ```
 
 ### Common Commands
 
 ```powershell
-# Check external kernel configuration
+# Inspect external kernel configuration
 .\target\release\tinbox.exe kernel status
 
-# Pull an OCI image into local EROFS cache
+# Search public OCI registries and optionally log in locally
+.\target\release\tinbox.exe search --registry docker.io nginx
+.\target\release\tinbox.exe search --registry quay.io etcd
+.\target\release\tinbox.exe login ghcr.io -u <username> --password-stdin
+
+# Pull an OCI image into local EROFS cache (run also auto-pulls when missing)
 .\target\release\tinbox.exe pull alpine:latest
 
-# Run on default WHPX backend
+# Run in the default Shared OpenVMM VM (auto-pulls if missing)
 .\target\release\tinbox.exe run --rm alpine:latest -- echo "hello from tinbox"
+.\target\release\tinbox.exe run --rm --pull always alpine:latest -- uname -a
 
-# Run on OpenVMM SMP backend
-.\target\release\tinbox.exe run --rm --backend openvmm --cpus 2 alpine:latest -- nproc
+# Run in a dedicated isolated microVM (--isolate)
+.\target\release\tinbox.exe run --rm --isolate --backend whpx alpine:latest -- echo "isolated"
+.\target\release\tinbox.exe run --rm --isolate --backend openvmm --cpus 2 alpine:latest -- nproc
 
-# Detached container lifecycle with restart policy
-.\target\release\tinbox.exe run -d --name demo --restart unless-stopped --backend openvmm -p 18094:8080 alpine:latest -- sh -c "sleep 60"
+# Manage the persistent Shared VM
+.\target\release\tinbox.exe vm status
+.\target\release\tinbox.exe vm stop
+
+# Detached container lifecycle with restart policy & dynamic port forward
+.\target\release\tinbox.exe run -d --name demo --restart unless-stopped -p 18094:8080 alpine:latest -- sh -c "sleep 60"
 .\target\release\tinbox.exe ps
 .\target\release\tinbox.exe logs demo
 .\target\release\tinbox.exe exec demo -- uname -a
 .\target\release\tinbox.exe stop demo
-.\target\release\tinbox.exe start demo
-.\target\release\tinbox.exe restart demo
 .\target\release\tinbox.exe rm demo
+
+# Print standard MCP config JSON for Antigravity / Cursor / Claude / VS Code / Codex
+.\target\release\tinbox.exe mcp --print-config
 
 # Engine daemon (restart watchdog + Docker-compatible Named Pipe API v1.45)
 .\target\release\tinbox.exe daemon [--no-api] [--no-restart] [--docker-compat] [--pipe <name>]
-
-# Connect Docker CLI / SDKs to tinbox over Named Pipe
 $env:DOCKER_HOST = "npipe:////./pipe/tinbox_engine"
 docker version
 
 # Terminal UI (Lazydocker-style)
 .\target\release\tinbox.exe tui
 
-# Desktop GUI (OrbStack-style; supports --minimized to start in system tray)
-.\target\release\tinbox-ui.exe
+# Desktop GUI (supports --theme dark|light|system, --lang <code>, --minimized)
+.\target\release\tinbox-ui.exe --theme dark --lang en
 ```
 
 ### Adding a Language (`tinbox-ui`)
@@ -125,13 +174,17 @@ docker version
 ### Daemon, Restart Policies, Named Pipe API & System Tray
 
 - **Restart policies (`--restart <policy>`)**: `no` (default), `always`, `unless-stopped`, and `on-failure[:max]`. The background watchdog restarts eligible containers with exponential backoff (`1s → 2s → 4s → 8s → 16s → 30s` cap).
-- **Named Pipe API (`v1.45`)**: enabled automatically by `tinbox daemon` and `tinbox-ui` on `\\.\pipe\tinbox_engine` (`DOCKER_HOST=npipe:////./pipe/tinbox_engine`) with a current-user SDDL ACL. Pass `--docker-compat` (or toggle in **Settings**) to also listen on the Docker Desktop compatibility pipe `\\.\pipe\docker_engine`.
-- **System Tray & Settings (`tinbox-ui`)**: close-to-tray, live container count/API status menu (`Open Tinbox`, `Stop All Containers`, `Quit Tinbox`), optional Windows auto-start (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Tinbox`) and `--minimized` startup, plus watchdog and pipe toggles persisted to `.cache/settings.json`.
+- **Named Pipe API (`v1.45`)**: enabled automatically by `tinbox daemon` and `tinbox-ui` on `\\.\pipe\tinbox_engine` (`DOCKER_HOST=npipe:////./pipe/tinbox_engine`) with a current-user SDDL ACL. Pass `--docker-compat` (or toggle in **Settings**) to also listen on `\\.\pipe\docker_engine`.
+- **System Tray & Settings (`tinbox-ui`)**: close-to-tray, live container count/API status menu (`Open Tinbox`, `Stop All Containers`, `Quit Tinbox`), optional Windows auto-start (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Tinbox`), `--minimized` startup, live Dark/Light/System theme switching, and Win32 `SingleInstanceGuard` preventing duplicate instances.
 
-## Release & Distribution
+## Documentation & Guides
 
+- **Shared VM & Networking (`br0/veth`, `tinbox-guestd`, `--isolate`)**: [docs/SHARED_VM.md](docs/SHARED_VM.md)
+- **MCP Server (`tinbox mcp`, 14 tools, 4 resources, 4 prompts)**: [docs/MCP.md](docs/MCP.md)
+- **Official Agent Skill (`SKILL.md`)**: [skills/tinbox/SKILL.md](skills/tinbox/SKILL.md)
+- **Registry Security & Credential Storage**: [docs/REGISTRY_SECURITY.md](docs/REGISTRY_SECURITY.md)
+- **Release Guide** (GitHub Releases, `tinbox-kernels`, GitHub Pages, SignPath, `crates.io`, `winget`): [docs/RELEASE_GUIDE.md](docs/RELEASE_GUIDE.md)
 - **Changelog**: [CHANGELOG.md](CHANGELOG.md)
-- **Release Guide** (GitHub Releases, `tinbox-kernels`, SignPath Foundation, `crates.io`, `winget`): [docs/RELEASE_GUIDE.md](docs/RELEASE_GUIDE.md)
 - **Runtime setup helper** (fetch & verify external kernels): [scripts/setup-runtime.ps1](scripts/setup-runtime.ps1)
 - **WinGet manifest draft**: [packaging/winget/jaon13.tinbox/](packaging/winget/jaon13.tinbox/jaon13.tinbox.yaml)
 - **Security policy**: [SECURITY.md](SECURITY.md)

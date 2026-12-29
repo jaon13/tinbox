@@ -16,6 +16,10 @@ fn default_language() -> String {
     "auto".to_owned()
 }
 
+fn default_theme() -> String {
+    "dark".to_owned()
+}
+
 fn default_docker_socket() -> String {
     "/var/run/docker.sock".to_owned()
 }
@@ -174,11 +178,62 @@ impl NetTuningConfig {
     }
 }
 
+fn default_shared_vm_memory_mib() -> u64 {
+    2048
+}
+
+fn default_shared_vm_idle_secs() -> u64 {
+    300
+}
+
+/// Configuration for the persistent shared OpenVMM Linux VM.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedVmConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub cpus: Option<u32>,
+    #[serde(default = "default_shared_vm_memory_mib")]
+    pub memory_mib: u64,
+    #[serde(default = "default_shared_vm_idle_secs")]
+    pub idle_shutdown_secs: u64,
+}
+
+impl Default for SharedVmConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            cpus: None,
+            memory_mib: default_shared_vm_memory_mib(),
+            idle_shutdown_secs: default_shared_vm_idle_secs(),
+        }
+    }
+}
+
+impl SharedVmConfig {
+    /// Resolves the vCPU count for the shared VM.
+    /// When `cpus` is `None`, returns `(available_parallelism / 2).clamp(2, 8)`.
+    #[must_use]
+    pub fn resolved_cpus(&self) -> u32 {
+        match self.cpus {
+            Some(c) => c.clamp(1, 64),
+            None => {
+                let host = std::thread::available_parallelism()
+                    .map(|n| n.get() as u32)
+                    .unwrap_or(4);
+                (host / 2).clamp(2, 8)
+            }
+        }
+    }
+}
+
 /// User-configurable Tinbox settings shared by the engine and desktop GUI.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TinboxSettings {
     #[serde(default = "default_language")]
     pub language: String,
+    #[serde(default = "default_theme")]
+    pub theme: String,
     #[serde(default = "default_true")]
     pub minimize_to_tray: bool,
     #[serde(default)]
@@ -197,12 +252,15 @@ pub struct TinboxSettings {
     pub remote_hosts: Vec<RemoteHostConfig>,
     #[serde(default)]
     pub net_tuning: NetTuningConfig,
+    #[serde(default)]
+    pub shared_vm: SharedVmConfig,
 }
 
 impl Default for TinboxSettings {
     fn default() -> Self {
         Self {
             language: default_language(),
+            theme: default_theme(),
             minimize_to_tray: true,
             start_with_windows: false,
             start_minimized: false,
@@ -212,6 +270,7 @@ impl Default for TinboxSettings {
             custom_pipe_name: None,
             remote_hosts: Vec::new(),
             net_tuning: NetTuningConfig::default(),
+            shared_vm: SharedVmConfig::default(),
         }
     }
 }
@@ -304,6 +363,7 @@ mod tests {
         let root = temp_engine_root("roundtrip");
         let custom = TinboxSettings {
             language: "ja".to_owned(),
+            theme: "light".to_owned(),
             minimize_to_tray: false,
             start_with_windows: true,
             start_minimized: true,
@@ -326,6 +386,12 @@ mod tests {
                 virtio_net_jumbo_mtu: true,
                 virtio_vsock_fast_path: true,
                 openvmm_net_mode: OpenVmmNetMode::Dio,
+            },
+            shared_vm: SharedVmConfig {
+                enabled: false,
+                cpus: Some(4),
+                memory_mib: 4096,
+                idle_shutdown_secs: 600,
             },
         };
 
@@ -357,6 +423,23 @@ mod tests {
         assert_eq!(partial.custom_pipe_name, None);
         assert!(partial.remote_hosts.is_empty());
         assert_eq!(partial.net_tuning, NetTuningConfig::default());
+        assert_eq!(partial.shared_vm, SharedVmConfig::default());
+        assert!(partial.shared_vm.enabled);
+        assert_eq!(partial.shared_vm.cpus, None);
+        assert_eq!(partial.shared_vm.memory_mib, 2048);
+        assert_eq!(partial.shared_vm.idle_shutdown_secs, 300);
+        let auto_cpus = partial.shared_vm.resolved_cpus();
+        assert!((2..=8).contains(&auto_cpus));
+        let capped = SharedVmConfig {
+            cpus: Some(128),
+            ..SharedVmConfig::default()
+        };
+        assert_eq!(capped.resolved_cpus(), 64);
+        let min_cpu = SharedVmConfig {
+            cpus: Some(0),
+            ..SharedVmConfig::default()
+        };
+        assert_eq!(min_cpu.resolved_cpus(), 1);
 
         fs::remove_dir_all(&root).unwrap();
     }
@@ -409,5 +492,21 @@ mod tests {
         let mut bad_port = valid;
         bad_port.ssh_port = Some(0);
         assert!(bad_port.validate().is_err());
+    }
+
+    #[test]
+    fn theme_defaults_to_dark_and_roundtrips() {
+        let legacy: TinboxSettings = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy.theme, "dark");
+
+        for val in ["dark", "light", "system"] {
+            let s = TinboxSettings {
+                theme: val.to_owned(),
+                ..TinboxSettings::default()
+            };
+            let json = serde_json::to_string(&s).unwrap();
+            let decoded: TinboxSettings = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded.theme, val);
+        }
     }
 }

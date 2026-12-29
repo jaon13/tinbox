@@ -1,5 +1,6 @@
 [workspace]
-members = [".", "crates/tinbox-ui"]
+members = [".", "crates/tinbox-ui", "crates/tinbox-proto"]
+exclude = ["crates/tinbox-guestd"]
 resolver = "2"
 
 [workspace.lints.rust]
@@ -27,18 +28,20 @@ edition = "2021"
 description = "Lightweight native Windows microVM container engine (WHPX & OpenVMM) with OCI v2 pull, pure-Rust EROFS builder, Compose, TUI, and desktop GUI"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/jaon13/tinbox"
+homepage = "https://jaon13.github.io/tinbox/"
 readme = "README.md"
 keywords = ["container", "microvm", "whpx", "openvmm", "windows"]
 categories = ["virtualization", "command-line-utilities", "os::windows-apis"]
 include = [
-    "src/**",
-    "Cargo.toml",
-    "LICENSE",
-    "LICENSE-MIT",
-    "LICENSE-APACHE",
-    "README.md",
-    "THIRD_PARTY_NOTICES.md",
-    "artifacts/whpx_ctr_init.c",
+    "/src/**",
+    "/skills/tinbox/SKILL.md",
+    "/Cargo.toml",
+    "/LICENSE",
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+    "/README.md",
+    "/THIRD_PARTY_NOTICES.md",
+    "/artifacts/whpx_ctr_init.c",
 ]
 
 [dependencies]
@@ -51,6 +54,7 @@ serde_json = "1"
 sha2 = "0.10"
 smoltcp = { version = "0.12", default-features = false, features = ["std", "medium-ethernet", "proto-ipv4", "socket-tcp", "socket-udp", "socket-raw"] }
 tar = "0.4"
+tinbox-proto = { version = "0.3.0", path = "crates/tinbox-proto" }
 ureq = { version = "2", default-features = false, features = ["native-tls"] }
 
 [profile.release]

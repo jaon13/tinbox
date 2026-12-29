@@ -8,31 +8,62 @@ use crate::app::WhpxGuiApp;
 use crate::autostart::{is_autostart_enabled, RUN_SUBKEY, RUN_VALUE_NAME};
 use crate::background::BackgroundStatus;
 use crate::icons;
-use crate::theme::{
-    card_frame, code_frame, icon_pill, pill_badge, ACCENT_AMBER, ACCENT_AMBER_BG, ACCENT_BLUE,
-    ACCENT_EMERALD, ACCENT_EMERALD_BG, ACCENT_RED, ACCENT_RED_BG, ACCENT_SKY, ACCENT_SKY_BG,
-    BG_ELEVATED, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+use crate::theme::{card_frame, code_frame, icon_pill, pill_badge};
+use crate::views::settings_appearance::{
+    card_belongs_to_tab, compute_settings_visibility, render_language_card,
+    render_settings_empty_state, render_settings_search_bar, render_theme_card,
 };
 use crate::views::settings_net::render_net_tuning_card;
+use crate::views::settings_registry::render_registry_credentials_card;
 use crate::views::settings_remote::render_remote_hosts_card;
+use crate::views::settings_vm::render_shared_vm_card;
 
-/// Renders the 5-card OrbStack Settings workspace.
+/// Renders the searchable OrbStack Settings workspace.
 pub fn render_settings_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
     let status = app.background.status_snapshot();
+    let is_searching = !app.settings_search.trim().is_empty();
+    let query_match = compute_settings_visibility(app);
+    let total = query_match.len();
+    let matched = query_match.iter().filter(|&&v| v).count();
+    let mut show = query_match;
+    if !is_searching {
+        for (idx, slot) in show.iter_mut().enumerate() {
+            *slot = card_belongs_to_tab(idx, app.settings_tab);
+        }
+    }
+
+    render_settings_search_bar(app, ui, matched, total);
+    ui.add_space(10.0);
+
     ScrollArea::vertical()
         .id_salt("settings_view_scroll")
         .show(ui, |ui| {
-            render_language_card(app, ui);
-            ui.add_space(10.0);
-            render_tray_startup_card(app, ui);
-            ui.add_space(10.0);
-            render_watchdog_card(app, ui, &status);
-            ui.add_space(10.0);
-            render_docker_api_card(app, ui, &status);
-            ui.add_space(10.0);
-            render_net_tuning_card(app, ui);
-            ui.add_space(10.0);
-            render_remote_hosts_card(app, ui);
+            if matched == 0 {
+                render_settings_empty_state(app, ui);
+                return;
+            }
+            let mut rendered = false;
+            for (idx, visible) in show.into_iter().enumerate() {
+                if !visible {
+                    continue;
+                }
+                if rendered {
+                    ui.add_space(10.0);
+                }
+                rendered = true;
+                match idx {
+                    0 => render_language_card(app, ui),
+                    1 => render_theme_card(app, ui),
+                    2 => render_shared_vm_card(app, ui),
+                    3 => render_registry_credentials_card(app, ui),
+                    4 => render_tray_startup_card(app, ui),
+                    5 => render_watchdog_card(app, ui, &status),
+                    6 => render_docker_api_card(app, ui, &status),
+                    7 => render_net_tuning_card(app, ui),
+                    8 => render_remote_hosts_card(app, ui),
+                    _ => {}
+                }
+            }
         });
 }
 
@@ -48,82 +79,15 @@ fn render_card_header(
             RichText::new(format!("{icon} {title}"))
                 .size(14.5)
                 .strong()
-                .color(TEXT_PRIMARY),
+                .color(crate::theme::palette().text_primary),
         );
         ui.label(
             RichText::new(format!("· {sub}"))
                 .size(12.0)
-                .color(TEXT_MUTED),
+                .color(crate::theme::palette().text_muted),
         );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
     });
-}
-
-fn render_language_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
-    let locales = app.i18n.available_locales();
-    let current_setting = app.i18n.setting_code().to_owned();
-    let active_code = app.i18n.active_code().to_owned();
-    let mut next_setting: Option<String> = None;
-
-    card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        render_card_header(
-            ui,
-            icons::GLOBE,
-            app.i18n.t("settings.language.title"),
-            app.i18n.t("settings.language.sub"),
-            |ui| {
-                let selected_label = if current_setting.eq_ignore_ascii_case("auto") {
-                    format!(
-                        "{} ({})",
-                        app.i18n.t("settings.language.auto"),
-                        active_code.to_ascii_uppercase()
-                    )
-                } else {
-                    locales
-                        .iter()
-                        .find(|l| l.code == current_setting)
-                        .map_or_else(
-                            || current_setting.clone(),
-                            |l| format!("{} ({})", l.name, l.code),
-                        )
-                };
-                egui::ComboBox::from_id_salt("tinbox_language_selector")
-                    .width(230.0)
-                    .selected_text(selected_label)
-                    .show_ui(ui, |ui| {
-                        let auto_selected = current_setting.eq_ignore_ascii_case("auto");
-                        if ui
-                            .selectable_label(auto_selected, app.i18n.t("settings.language.auto"))
-                            .clicked()
-                            && !auto_selected
-                        {
-                            next_setting = Some("auto".to_owned());
-                        }
-                        for loc in &locales {
-                            let is_sel = current_setting == loc.code;
-                            if ui
-                                .selectable_label(is_sel, format!("{} ({})", loc.name, loc.code))
-                                .clicked()
-                                && !is_sel
-                            {
-                                next_setting = Some(loc.code.clone());
-                            }
-                        }
-                    });
-            },
-        );
-        ui.add_space(4.0);
-        ui.label(
-            RichText::new(app.i18n.t("settings.language.hint"))
-                .size(11.0)
-                .color(TEXT_MUTED),
-        );
-    });
-
-    if let Some(setting) = next_setting {
-        app.set_language(ui.ctx(), setting);
-    }
 }
 
 fn render_tray_startup_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
@@ -143,15 +107,15 @@ fn render_tray_startup_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
                         ui,
                         icons::CHECK_CIRCLE,
                         app.i18n.t("settings.tray.active"),
-                        ACCENT_EMERALD,
-                        ACCENT_EMERALD_BG,
+                        crate::theme::palette().accent_emerald,
+                        crate::theme::palette().accent_emerald_bg,
                     );
                 } else {
                     pill_badge(
                         ui,
                         app.i18n.t("settings.tray.disabled"),
-                        TEXT_MUTED,
-                        BG_ELEVATED,
+                        crate::theme::palette().text_muted,
+                        crate::theme::palette().bg_elevated,
                     );
                 }
             },
@@ -191,19 +155,24 @@ fn render_tray_startup_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
         }
 
         ui.add_space(4.0);
-        let reg_state = if is_autostart_enabled() {
-            app.i18n.t("settings.tray.registered")
-        } else {
-            app.i18n.t("settings.tray.not_registered")
-        };
-        ui.label(
-            RichText::new(format!(
-                "Registry: HKCU\\{RUN_SUBKEY}\\{RUN_VALUE_NAME}  ({reg_state})"
-            ))
-            .size(11.0)
-            .monospace()
-            .color(TEXT_MUTED),
-        );
+        egui::CollapsingHeader::new(app.i18n.t("settings.tech_details"))
+            .id_salt("settings_tray_tech")
+            .default_open(false)
+            .show(ui, |ui| {
+                let reg_state = if is_autostart_enabled() {
+                    app.i18n.t("settings.tray.registered")
+                } else {
+                    app.i18n.t("settings.tray.not_registered")
+                };
+                ui.label(
+                    RichText::new(format!(
+                        "Registry: HKCU\\{RUN_SUBKEY}\\{RUN_VALUE_NAME}  ({reg_state})"
+                    ))
+                    .size(11.0)
+                    .monospace()
+                    .color(crate::theme::palette().text_muted),
+                );
+            });
     });
 
     if settings_changed {
@@ -227,15 +196,15 @@ fn render_watchdog_card(app: &mut WhpxGuiApp, ui: &mut Ui, status: &BackgroundSt
                         ui,
                         icons::CHECK_CIRCLE,
                         app.i18n.t("settings.watchdog.active"),
-                        ACCENT_EMERALD,
-                        ACCENT_EMERALD_BG,
+                        crate::theme::palette().accent_emerald,
+                        crate::theme::palette().accent_emerald_bg,
                     );
                 } else {
                     pill_badge(
                         ui,
                         app.i18n.t("settings.watchdog.stopped"),
-                        TEXT_MUTED,
-                        BG_ELEVATED,
+                        crate::theme::palette().text_muted,
+                        crate::theme::palette().bg_elevated,
                     );
                 }
             },
@@ -259,15 +228,21 @@ fn render_watchdog_card(app: &mut WhpxGuiApp, ui: &mut Ui, status: &BackgroundSt
                 ui,
                 &app.i18n
                     .tf("settings.watchdog.total", &[("count", &total_s)]),
-                ACCENT_SKY,
-                ACCENT_SKY_BG,
+                crate::theme::palette().accent_sky,
+                crate::theme::palette().accent_sky_bg,
             );
             if let Some(ev) = &status.watchdog_stats.last_event {
                 let outcome = if ev.succeeded { "OK" } else { "FAILED" };
                 let (fg, bg) = if ev.succeeded {
-                    (ACCENT_EMERALD, ACCENT_EMERALD_BG)
+                    (
+                        crate::theme::palette().accent_emerald,
+                        crate::theme::palette().accent_emerald_bg,
+                    )
                 } else {
-                    (ACCENT_RED, ACCENT_RED_BG)
+                    (
+                        crate::theme::palette().accent_red,
+                        crate::theme::palette().accent_red_bg,
+                    )
                 };
                 pill_badge(
                     ui,
@@ -282,20 +257,25 @@ fn render_watchdog_card(app: &mut WhpxGuiApp, ui: &mut Ui, status: &BackgroundSt
                 ui.label(
                     RichText::new(app.i18n.t("settings.watchdog.last_none"))
                         .size(11.5)
-                        .color(TEXT_MUTED),
+                        .color(crate::theme::palette().text_muted),
                 );
             }
         });
 
-        ui.add_space(6.0);
-        ui.label(
-            RichText::new(
-                "no · always · unless-stopped · on-failure[:max]  (1s → 2s → 4s → 8s → 16s → 30s)",
-            )
-            .size(11.5)
-            .monospace()
-            .color(TEXT_SECONDARY),
-        );
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new(app.i18n.t("settings.tech_details"))
+            .id_salt("settings_watchdog_tech")
+            .default_open(false)
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(
+                        "no · always · unless-stopped · on-failure[:max]  (1s → 2s → 4s → 8s → 16s → 30s)",
+                    )
+                    .size(11.5)
+                    .monospace()
+                    .color(crate::theme::palette().text_secondary),
+                );
+            });
     });
 
     if changed {
@@ -321,11 +301,16 @@ fn render_docker_api_card(app: &mut WhpxGuiApp, ui: &mut Ui, status: &Background
                         ui,
                         icons::CHECK_CIRCLE,
                         app.i18n.t("settings.api.listening"),
-                        ACCENT_EMERALD,
-                        ACCENT_EMERALD_BG,
+                        crate::theme::palette().accent_emerald,
+                        crate::theme::palette().accent_emerald_bg,
                     );
                 } else {
-                    pill_badge(ui, app.i18n.t("settings.api.off"), TEXT_MUTED, BG_ELEVATED);
+                    pill_badge(
+                        ui,
+                        app.i18n.t("settings.api.off"),
+                        crate::theme::palette().text_muted,
+                        crate::theme::palette().bg_elevated,
+                    );
                 }
             },
         );
@@ -358,72 +343,88 @@ fn render_docker_api_card(app: &mut WhpxGuiApp, ui: &mut Ui, status: &Background
 
         if let Some(err) = &status.primary_error_msg {
             ui.add_space(6.0);
-            render_warning_banner(ui, err, ACCENT_RED, ACCENT_RED_BG);
+            render_warning_banner(
+                ui,
+                err,
+                crate::theme::palette().accent_red,
+                crate::theme::palette().accent_red_bg,
+            );
         }
         if let Some(conflict) = &status.compat_conflict_msg {
             ui.add_space(6.0);
-            render_warning_banner(ui, conflict, ACCENT_AMBER, ACCENT_AMBER_BG);
+            render_warning_banner(
+                ui,
+                conflict,
+                crate::theme::palette().accent_amber,
+                crate::theme::palette().accent_amber_bg,
+            );
         }
 
         ui.add_space(6.0);
-        let sid_toggle_id = egui::Id::new("tinbox_settings_show_full_sddl");
-        let mut show_full_sid = ui.data_mut(|d| d.get_temp::<bool>(sid_toggle_id).unwrap_or(false));
-        let displayed_sddl = if show_full_sid {
-            status.user_sddl.clone()
-        } else {
-            mask_user_sddl(&status.user_sddl)
-        };
-        ui.horizontal_wrapped(|ui| {
-            icon_pill(
-                ui,
-                icons::SHIELD_CHECK,
-                app.i18n.t("settings.api.dacl"),
-                ACCENT_EMERALD,
-                ACCENT_EMERALD_BG,
-            );
-            ui.label(
-                RichText::new(&displayed_sddl)
-                    .size(11.0)
-                    .monospace()
-                    .color(TEXT_SECONDARY),
-            )
-            .on_hover_text(&status.user_sddl);
-            let toggle_label = app.i18n.t(if show_full_sid {
-                "settings.api.hide_sid"
-            } else {
-                "settings.api.show_sid"
-            });
-            if ui.small_button(toggle_label).clicked() {
-                show_full_sid = !show_full_sid;
-                ui.data_mut(|d| d.insert_temp(sid_toggle_id, show_full_sid));
-            }
-        });
-
-        ui.add_space(6.0);
-        code_frame().show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(&env_line)
-                        .size(12.0)
-                        .monospace()
-                        .color(ACCENT_BLUE),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .small_button(format!(
-                            "{} {}",
-                            icons::COPY,
-                            app.i18n.t("settings.api.copy")
-                        ))
-                        .clicked()
-                    {
-                        ui.ctx().copy_text(env_line.clone());
-                        app.set_toast(format!("Copied '{env_line}' to clipboard"), false);
+        egui::CollapsingHeader::new(app.i18n.t("settings.tech_details"))
+            .id_salt("settings_api_tech")
+            .default_open(false)
+            .show(ui, |ui| {
+                let sid_toggle_id = egui::Id::new("tinbox_settings_show_full_sddl");
+                let mut show_full_sid =
+                    ui.data_mut(|d| d.get_temp::<bool>(sid_toggle_id).unwrap_or(false));
+                let displayed_sddl = if show_full_sid {
+                    status.user_sddl.clone()
+                } else {
+                    mask_user_sddl(&status.user_sddl)
+                };
+                ui.horizontal_wrapped(|ui| {
+                    icon_pill(
+                        ui,
+                        icons::SHIELD_CHECK,
+                        app.i18n.t("settings.api.dacl"),
+                        crate::theme::palette().accent_emerald,
+                        crate::theme::palette().accent_emerald_bg,
+                    );
+                    ui.label(
+                        RichText::new(&displayed_sddl)
+                            .size(11.0)
+                            .monospace()
+                            .color(crate::theme::palette().text_secondary),
+                    )
+                    .on_hover_text(&status.user_sddl);
+                    let toggle_label = app.i18n.t(if show_full_sid {
+                        "settings.api.hide_sid"
+                    } else {
+                        "settings.api.show_sid"
+                    });
+                    if ui.small_button(toggle_label).clicked() {
+                        show_full_sid = !show_full_sid;
+                        ui.data_mut(|d| d.insert_temp(sid_toggle_id, show_full_sid));
                     }
                 });
+
+                ui.add_space(6.0);
+                code_frame().show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(&env_line)
+                                .size(12.0)
+                                .monospace()
+                                .color(crate::theme::palette().accent_blue),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .small_button(format!(
+                                    "{} {}",
+                                    icons::COPY,
+                                    app.i18n.t("settings.api.copy")
+                                ))
+                                .clicked()
+                            {
+                                ui.ctx().copy_text(env_line.clone());
+                                app.set_toast(format!("Copied '{env_line}' to clipboard"), false);
+                            }
+                        });
+                    });
+                });
             });
-        });
     });
 
     if changed {

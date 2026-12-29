@@ -1,13 +1,10 @@
-//! Settings card for optional network fast-path toggles and OpenVMM external NIC mode.
+//! Settings card for optional network fast-path toggles.
 
 use eframe::egui::{self, RichText, Ui};
-use tinbox::settings::OpenVmmNetMode;
 
 use crate::app::WhpxGuiApp;
 use crate::icons;
-use crate::theme::{
-    card_frame, pill_badge, ACCENT_SKY, ACCENT_SKY_BG, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-};
+use crate::theme::{card_frame, pill_badge};
 
 /// Renders the Network Performance & Fast-Path Tuning card inside Settings.
 pub fn render_net_tuning_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
@@ -24,19 +21,19 @@ pub fn render_net_tuning_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
                 ))
                 .size(14.5)
                 .strong()
-                .color(TEXT_PRIMARY),
+                .color(crate::theme::palette().text_primary),
             );
             ui.label(
                 RichText::new(format!("· {}", app.i18n.t("settings.net.sub")))
                     .size(12.0)
-                    .color(TEXT_MUTED),
+                    .color(crate::theme::palette().text_muted),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 pill_badge(
                     ui,
                     app.i18n.t("settings.net.badge"),
-                    ACCENT_SKY,
-                    ACCENT_SKY_BG,
+                    crate::theme::palette().accent_sky,
+                    crate::theme::palette().accent_sky_bg,
                 );
             });
         });
@@ -78,41 +75,6 @@ pub fn render_net_tuning_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
         {
             changed = true;
         }
-
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(app.i18n.t("settings.net.openvmm_mode"))
-                    .size(12.0)
-                    .color(TEXT_SECONDARY),
-            );
-            let mode_label = match app.settings.net_tuning.openvmm_net_mode {
-                OpenVmmNetMode::Consomme => "consomme",
-                OpenVmmNetMode::KernelVmnic => "kernel-vmnic",
-                OpenVmmNetMode::Dio => "dio",
-            };
-            egui::ComboBox::from_id_salt("tinbox_openvmm_net_mode")
-                .width(170.0)
-                .selected_text(mode_label)
-                .show_ui(ui, |ui| {
-                    for (val, label) in [
-                        (OpenVmmNetMode::Consomme, "consomme (no admin)"),
-                        (OpenVmmNetMode::KernelVmnic, "kernel-vmnic (Hyper-V)"),
-                        (OpenVmmNetMode::Dio, "dio"),
-                    ] {
-                        if ui
-                            .selectable_value(
-                                &mut app.settings.net_tuning.openvmm_net_mode,
-                                val,
-                                label,
-                            )
-                            .changed()
-                        {
-                            changed = true;
-                        }
-                    }
-                });
-        });
     });
 
     if changed {

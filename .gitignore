@@ -1,5 +1,5 @@
 # Build & runtime caches
-/target/
+target/
 .cache/
 *.tmp
 

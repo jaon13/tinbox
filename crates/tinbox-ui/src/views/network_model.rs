@@ -9,6 +9,9 @@ use std::collections::{HashMap, HashSet};
 use tinbox::remote_docker::RemoteDockerSnapshot;
 
 use crate::model::EngineSnapshot;
+use crate::views::network_model_shared::{
+    build_blades_and_br0, index_local_stacks, is_shared_backend, merge_local_containers,
+};
 
 /// Active host displayed in the `Network` tab.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -86,6 +89,8 @@ pub struct ContainerBladeNode {
     pub status: String,
     pub in_mesh: bool,
     pub internal_only: bool,
+    pub is_shared_vm: bool,
+    pub is_isolated_vm: bool,
     pub ext_ports: Vec<u16>,
     pub int_ports: Vec<u16>,
 }
@@ -154,125 +159,88 @@ fn is_active_status(status: &str) -> bool {
 /// Builds a live [`NetworkTopology`] from the current [`EngineSnapshot`].
 #[must_use]
 pub fn build_network_topology(snapshot: &EngineSnapshot) -> NetworkTopology {
-    let mut stack_vip_by_cid: HashMap<String, String> = HashMap::new();
-    let mut mesh_cids: HashSet<String> = HashSet::new();
-    let mut cid_by_vip: HashMap<String, String> = HashMap::new();
-    let mut cid_by_host_port: HashMap<u16, String> = HashMap::new();
-
-    for stack in &snapshot.stacks {
-        for svc in &stack.services {
-            mesh_cids.insert(svc.container_id.clone());
-            if let Some(vip) = &svc.virtual_ip {
-                if !vip.is_empty() {
-                    stack_vip_by_cid.insert(svc.container_id.clone(), vip.clone());
-                    cid_by_vip.insert(vip.clone(), svc.container_id.clone());
-                }
-            }
-            for mp in &svc.mesh_ports {
-                cid_by_host_port
-                    .entry(mp.host_port)
-                    .or_insert_with(|| svc.container_id.clone());
-            }
-        }
-    }
+    let mut stack_idx = index_local_stacks(snapshot);
+    let mut merged = merge_local_containers(snapshot, &stack_idx.stack_vip_by_cid);
 
     let mut active_host_port_claims: HashMap<u16, usize> = HashMap::new();
-    for ctr in &snapshot.containers {
+    for ctr in &merged {
         if !ctr.mesh_tcp_routes.is_empty() || !ctr.mesh_port_forwards.is_empty() {
-            mesh_cids.insert(ctr.id.clone());
+            stack_idx.mesh_cids.insert(ctr.id.clone());
         }
-        for pf in &ctr.port_forwards {
-            cid_by_host_port
-                .entry(pf.host_port)
+        for &(hp, _) in &ctr.port_forwards {
+            stack_idx
+                .cid_by_host_port
+                .entry(hp)
                 .or_insert_with(|| ctr.id.clone());
             if is_active_status(&ctr.status) {
-                *active_host_port_claims.entry(pf.host_port).or_insert(0) += 1;
+                *active_host_port_claims.entry(hp).or_insert(0) += 1;
             }
         }
-        for mp in &ctr.mesh_port_forwards {
-            cid_by_host_port
-                .entry(mp.host_port)
+        for &(hp, _) in &ctr.mesh_port_forwards {
+            stack_idx
+                .cid_by_host_port
+                .entry(hp)
                 .or_insert_with(|| ctr.id.clone());
         }
     }
 
-    // Order mesh containers first (left) and standalone containers right.
-    let mut sorted_ctrs: Vec<_> = snapshot.containers.iter().collect();
-    sorted_ctrs.sort_by_key(|c| (!mesh_cids.contains(&c.id), c.name.as_str()));
+    // Order mesh & shared VM containers first (left) and isolated standalone containers right.
+    merged.sort_by_key(|c| {
+        let grouped = stack_idx.mesh_cids.contains(&c.id) || is_shared_backend(&c.backend);
+        (!grouped, !is_shared_backend(&c.backend), c.name.clone())
+    });
 
-    let mut blades: Vec<ContainerBladeNode> = Vec::with_capacity(sorted_ctrs.len());
-    let mut blade_idx_by_id: HashMap<String, usize> = HashMap::new();
-    let mut name_by_id: HashMap<String, String> = HashMap::new();
-    let mut status_by_id: HashMap<String, String> = HashMap::new();
-
-    for ctr in &sorted_ctrs {
-        let in_mesh = mesh_cids.contains(&ctr.id);
-        let network_label = if in_mesh { "mesh" } else { "standalone" }.to_owned();
-        let vip = stack_vip_by_cid
-            .get(&ctr.id)
-            .cloned()
-            .unwrap_or_else(|| network_label.clone());
-        let ext_ports: Vec<u16> = ctr.port_forwards.iter().map(|p| p.guest_port).collect();
-        let idx = blades.len();
-        blade_idx_by_id.insert(ctr.id.clone(), idx);
-        name_by_id.insert(ctr.id.clone(), ctr.name.clone());
-        status_by_id.insert(ctr.id.clone(), ctr.status.clone());
-        blades.push(ContainerBladeNode {
-            id: ctr.id.clone(),
-            name: ctr.name.clone(),
-            image: ctr.image.clone(),
-            backend: ctr.backend.clone(),
-            vip,
-            network_label,
-            status: ctr.status.clone(),
-            in_mesh,
-            internal_only: ext_ports.is_empty(),
-            ext_ports,
-            int_ports: Vec::new(),
-        });
-    }
+    let blade_out =
+        build_blades_and_br0(&merged, &stack_idx.mesh_cids, &stack_idx.stack_vip_by_cid);
+    let mut blades = blade_out.blades;
+    let blade_idx_by_id = blade_out.blade_idx_by_id;
+    let name_by_id = blade_out.name_by_id;
+    let status_by_id = blade_out.status_by_id;
+    let shared_networks = blade_out.shared_networks;
+    let cid_by_host_port = stack_idx.cid_by_host_port;
+    let cid_by_vip = stack_idx.cid_by_vip;
 
     let mut host_port_slots: HashMap<u16, String> = HashMap::new();
     let mut host_ports: Vec<HostPortNode> = Vec::new();
     let mut links: Vec<PortLink> = Vec::new();
     let mut seen_internal: HashSet<(String, String, u16)> = HashSet::new();
 
-    for ctr in &sorted_ctrs {
-        for pf in &ctr.port_forwards {
-            let conflict = active_host_port_claims
-                .get(&pf.host_port)
-                .copied()
-                .unwrap_or(0)
-                > 1
+    for ctr in &merged {
+        let is_shared_vm = is_shared_backend(&ctr.backend);
+        for &(hp_num, gp_num) in &ctr.port_forwards {
+            let conflict = active_host_port_claims.get(&hp_num).copied().unwrap_or(0) > 1
                 && is_active_status(&ctr.status);
-            let link_id = format!("ext-{}-{}-{}", ctr.id, pf.host_port, pf.guest_port);
-            let slot = if let Some(existing) = host_port_slots.get(&pf.host_port) {
+            let link_id = format!("ext-{}-{hp_num}-{gp_num}", ctr.id);
+            let slot = if let Some(existing) = host_port_slots.get(&hp_num) {
                 existing.clone()
             } else {
                 let s = format!("P{}", host_ports.len() + 1);
-                host_port_slots.insert(pf.host_port, s.clone());
+                host_port_slots.insert(hp_num, s.clone());
                 host_ports.push(HostPortNode {
                     slot: s.clone(),
-                    host_port: pf.host_port,
+                    host_port: hp_num,
                     conflict,
                     primary_link_id: link_id.clone(),
                 });
                 s
             };
             if conflict {
-                if let Some(hp) = host_ports.iter_mut().find(|h| h.host_port == pf.host_port) {
+                if let Some(hp) = host_ports.iter_mut().find(|h| h.host_port == hp_num) {
                     hp.conflict = true;
                 }
             }
-            let open_url = if is_likely_http_port(pf.host_port, pf.guest_port) {
-                let scheme = if pf.guest_port == 443 {
-                    "https"
-                } else {
-                    "http"
-                };
-                Some(format!("{scheme}://127.0.0.1:{}", pf.host_port))
+            let open_url = if is_likely_http_port(hp_num, gp_num) {
+                let scheme = if gp_num == 443 { "https" } else { "http" };
+                Some(format!("{scheme}://127.0.0.1:{hp_num}"))
             } else {
                 None
+            };
+            let scope = if conflict {
+                "conflict".to_owned()
+            } else if is_shared_vm {
+                "br0".to_owned()
+            } else {
+                "external".to_owned()
             };
             links.push(PortLink {
                 id: link_id,
@@ -282,18 +250,14 @@ pub fn build_network_topology(snapshot: &EngineSnapshot) -> NetworkTopology {
                     LinkKind::External
                 },
                 slot: format!("EXT-{slot}"),
-                host_port: Some(pf.host_port),
-                guest_port: pf.guest_port,
+                host_port: Some(hp_num),
+                guest_port: gp_num,
                 source_blade_id: None,
                 target_blade_id: ctr.id.clone(),
-                from_label: format!("127.0.0.1:{}", pf.host_port),
-                to_label: format!("{}:{}", ctr.name, pf.guest_port),
-                port_badge: format!(":{}→:{}", pf.host_port, pf.guest_port),
-                scope: if conflict {
-                    "conflict".to_owned()
-                } else {
-                    "external".to_owned()
-                },
+                from_label: format!("127.0.0.1:{hp_num}"),
+                to_label: format!("{}:{gp_num}", ctr.name),
+                port_badge: format!(":{hp_num}→:{gp_num}"),
+                scope,
                 status: if conflict {
                     "conflict".to_owned()
                 } else {
@@ -303,10 +267,10 @@ pub fn build_network_topology(snapshot: &EngineSnapshot) -> NetworkTopology {
             });
         }
 
-        for route in &ctr.mesh_tcp_routes {
+        for (virtual_ip, service_port, target_host_port) in &ctr.mesh_tcp_routes {
             let target_id = cid_by_host_port
-                .get(&route.target_host_port)
-                .or_else(|| cid_by_vip.get(&route.virtual_ip))
+                .get(target_host_port)
+                .or_else(|| cid_by_vip.get(virtual_ip))
                 .cloned();
             let Some(tid) = target_id else {
                 continue;
@@ -314,13 +278,13 @@ pub fn build_network_topology(snapshot: &EngineSnapshot) -> NetworkTopology {
             if tid == ctr.id {
                 continue;
             }
-            let key = (ctr.id.clone(), tid.clone(), route.service_port);
+            let key = (ctr.id.clone(), tid.clone(), *service_port);
             if !seen_internal.insert(key) {
                 continue;
             }
             if let Some(&bidx) = blade_idx_by_id.get(&tid) {
-                if !blades[bidx].int_ports.contains(&route.service_port) {
-                    blades[bidx].int_ports.push(route.service_port);
+                if !blades[bidx].int_ports.contains(service_port) {
+                    blades[bidx].int_ports.push(*service_port);
                 }
             }
             let target_name = name_by_id.get(&tid).cloned().unwrap_or_else(|| tid.clone());
@@ -329,20 +293,20 @@ pub fn build_network_topology(snapshot: &EngineSnapshot) -> NetworkTopology {
                 .cloned()
                 .unwrap_or_else(|| "stopped".to_owned());
             let port_badge = if target_status == "running" {
-                format!(":{}", route.service_port)
+                format!(":{service_port}")
             } else {
-                format!(":{} (off)", route.service_port)
+                format!(":{service_port} (off)")
             };
             links.push(PortLink {
-                id: format!("mesh-{}-{}-{}", ctr.id, tid, route.service_port),
+                id: format!("mesh-{}-{tid}-{service_port}", ctr.id),
                 kind: LinkKind::Internal,
                 slot: "MESH".to_owned(),
                 host_port: None,
-                guest_port: route.service_port,
+                guest_port: *service_port,
                 source_blade_id: Some(ctr.id.clone()),
                 target_blade_id: tid,
                 from_label: ctr.name.clone(),
-                to_label: format!("{target_name}:{}", route.service_port),
+                to_label: format!("{target_name}:{service_port}"),
                 port_badge,
                 scope: "internal".to_owned(),
                 status: target_status,
@@ -383,7 +347,7 @@ pub fn build_network_topology(snapshot: &EngineSnapshot) -> NetworkTopology {
         host_ports,
         blades,
         links,
-        shared_networks: Vec::new(),
+        shared_networks,
         ext_count,
         int_count,
         conflict_count,
@@ -393,6 +357,7 @@ pub fn build_network_topology(snapshot: &EngineSnapshot) -> NetworkTopology {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::views::network_model_shared::{SHARED_VM_NETWORK_NAME, SHARED_VM_SUBNET};
     use tinbox::compose::{StackServiceState, StackState};
     use tinbox::container::{ContainerMeta, StoredPortForward};
     use tinbox::mesh::MeshTcpRoute;
@@ -532,5 +497,66 @@ mod tests {
             .unwrap();
         assert!(!topo.link_visible(exec_link, NetworkFilter::All, false));
         assert!(topo.link_visible(exec_link, NetworkFilter::All, true));
+    }
+
+    #[test]
+    fn classifies_shared_br0_and_isolated_vm_blades() {
+        let mut shared_from_store = make_ctr("s1", "api", "running");
+        shared_from_store.backend = "shared".to_owned();
+
+        let shared_from_vm = crate::model::SharedVmContainerView {
+            id: "s2".to_owned(),
+            name: "web".to_owned(),
+            image: "nginx:alpine".to_owned(),
+            status: "running".to_owned(),
+            pid: Some(42),
+            ip: "172.20.0.11".to_owned(),
+            port_forwards: vec![crate::model::SharedPortForwardView {
+                host_port: 18210,
+                guest_port: 80,
+            }],
+        };
+
+        let iso_openvmm = make_ctr("iso1", "ovm-box", "running");
+        let mut iso_whpx = make_ctr("iso2", "whpx-box", "running");
+        iso_whpx.backend = "whpx".to_owned();
+
+        let snapshot = EngineSnapshot {
+            containers: vec![shared_from_store, iso_openvmm, iso_whpx],
+            shared_containers: vec![shared_from_vm],
+            ..EngineSnapshot::default()
+        };
+
+        let topo = build_network_topology(&snapshot);
+        assert_eq!(topo.shared_networks.len(), 1);
+        assert_eq!(topo.shared_networks[0].name, SHARED_VM_NETWORK_NAME);
+        assert_eq!(topo.shared_networks[0].member_blade_ids.len(), 2);
+
+        let web = topo.blades.iter().find(|b| b.id == "s2").unwrap();
+        assert!(web.is_shared_vm);
+        assert!(!web.is_isolated_vm);
+        assert_eq!(web.vip, "172.20.0.11");
+        assert_eq!(web.network_label, SHARED_VM_SUBNET);
+
+        let api = topo.blades.iter().find(|b| b.id == "s1").unwrap();
+        assert!(api.is_shared_vm);
+        assert!(!api.is_isolated_vm);
+        assert_eq!(api.vip, SHARED_VM_SUBNET);
+
+        let ovm = topo.blades.iter().find(|b| b.id == "iso1").unwrap();
+        assert!(!ovm.is_shared_vm);
+        assert!(ovm.is_isolated_vm);
+
+        let whpx = topo.blades.iter().find(|b| b.id == "iso2").unwrap();
+        assert!(!whpx.is_shared_vm);
+        assert!(whpx.is_isolated_vm);
+
+        let web_ext = topo
+            .links
+            .iter()
+            .find(|l| l.target_blade_id == "s2" && l.kind == LinkKind::External)
+            .unwrap();
+        assert_eq!(web_ext.host_port, Some(18210));
+        assert_eq!(web_ext.scope, "br0");
     }
 }

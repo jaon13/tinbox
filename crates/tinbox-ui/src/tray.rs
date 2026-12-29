@@ -1,7 +1,7 @@
 //! Native Windows system tray controller (dedicated Win32 message thread + popup menu).
 
 use std::ptr;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
@@ -10,6 +10,7 @@ use eframe::egui;
 
 use crate::tray_ffi as ffi;
 pub use crate::tray_ffi::build_tray_icon_bgra;
+use crate::tray_win;
 
 const MAIN_WINDOW_TITLE: &str = "Tinbox — Native Windows MicroVM Containers";
 const CMD_OPEN: u32 = 1001;
@@ -85,6 +86,7 @@ struct TrayWindowState {
     egui_ctx: egui::Context,
     event_tx: Sender<TrayEvent>,
     shared: Arc<Mutex<SharedTrayState>>,
+    quit_requested: Arc<AtomicBool>,
     hicon: ffi::HIcon,
     icon_added: bool,
 }
@@ -99,10 +101,10 @@ impl TrayWindowState {
         self.egui_ctx
             .send_viewport_cmd(egui::ViewportCommand::Focus);
         self.egui_ctx.request_repaint();
-        ffi::nudge_window_by_title(MAIN_WINDOW_TITLE);
+        tray_win::nudge_own_window(MAIN_WINDOW_TITLE);
     }
 
-    fn show_context_menu(&self, hwnd: ffi::Hwnd) {
+    fn show_context_menu(&mut self, hwnd: ffi::Hwnd) {
         // SAFETY: Creates a popup menu destroyed unconditionally below.
         let menu = unsafe { ffi::CreatePopupMenu() };
         if menu.is_null() {
@@ -156,14 +158,23 @@ impl TrayWindowState {
                     eprintln!("Tray stop-all channel closed: {err}");
                 }
                 self.egui_ctx.request_repaint();
+                tray_win::nudge_own_window(MAIN_WINDOW_TITLE);
             }
             CMD_QUIT => {
+                if self.icon_added {
+                    let nid = ffi::new_notify_icon_data(hwnd, self.hicon, "");
+                    // SAFETY: Immediately removes the tray icon for responsive quit feedback.
+                    let _ = unsafe { ffi::Shell_NotifyIconW(ffi::NIM_DELETE, &nid) };
+                    self.icon_added = false;
+                }
+                self.quit_requested.store(true, Ordering::Release);
                 if let Err(err) = self.event_tx.send(TrayEvent::Quit) {
                     eprintln!("Tray quit channel closed: {err}");
                 }
                 self.egui_ctx
-                    .send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    .send_viewport_cmd(egui::ViewportCommand::Close);
                 self.egui_ctx.request_repaint();
+                tray_win::wake_and_close_own_window(MAIN_WINDOW_TITLE);
             }
             _ => {}
         }
@@ -246,6 +257,7 @@ pub struct TrayController {
     hwnd_raw: usize,
     event_rx: Receiver<TrayEvent>,
     shared: Arc<Mutex<SharedTrayState>>,
+    quit_requested: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -259,10 +271,12 @@ impl TrayController {
             last_tooltip: format_tooltip(&status),
             status,
         }));
+        let quit_requested = Arc::new(AtomicBool::new(false));
         let shared_bg = Arc::clone(&shared);
+        let quit_bg = Arc::clone(&quit_requested);
         let handle = thread::Builder::new()
             .name("tinbox-tray".to_owned())
-            .spawn(move || run_tray_thread(egui_ctx, event_tx, shared_bg, ready_tx))
+            .spawn(move || run_tray_thread(egui_ctx, event_tx, shared_bg, quit_bg, ready_tx))
             .map_err(|e| format!("Failed spawning tray thread: {e}"))?;
         let hwnd_raw = ready_rx
             .recv()
@@ -271,6 +285,7 @@ impl TrayController {
             hwnd_raw,
             event_rx,
             shared,
+            quit_requested,
             thread: Some(handle),
         })
     }
@@ -294,6 +309,12 @@ impl TrayController {
                 ffi::PostMessageW(self.hwnd_raw as ffi::Hwnd, ffi::WM_TRAY_REFRESH, 0, 0)
             };
         }
+    }
+
+    /// Returns `true` once the user clicks `Quit` in the tray context menu.
+    #[must_use]
+    pub fn is_quit_requested(&self) -> bool {
+        self.quit_requested.load(Ordering::Acquire)
     }
 
     /// Drains all pending tray events without blocking.
@@ -334,6 +355,7 @@ fn run_tray_thread(
     egui_ctx: egui::Context,
     event_tx: Sender<TrayEvent>,
     shared: Arc<Mutex<SharedTrayState>>,
+    quit_requested: Arc<AtomicBool>,
     ready_tx: Sender<Result<usize, String>>,
 ) {
     let seq = CLASS_SEQ.fetch_add(1, Ordering::Relaxed);
@@ -380,6 +402,7 @@ fn run_tray_thread(
         egui_ctx,
         event_tx,
         shared,
+        quit_requested,
         hicon,
         icon_added: true,
     }));
@@ -445,5 +468,14 @@ mod tests {
         assert_eq!(buf[center + 3], 255);
         assert!(buf[center] > 200);
         assert!(buf[center + 1] > 150);
+    }
+
+    #[test]
+    fn quit_requested_flag_transitions_from_false_to_true() {
+        let flag = Arc::new(AtomicBool::new(false));
+        let shared_flag = Arc::clone(&flag);
+        assert!(!flag.load(Ordering::Acquire));
+        shared_flag.store(true, Ordering::Release);
+        assert!(flag.load(Ordering::Acquire));
     }
 }

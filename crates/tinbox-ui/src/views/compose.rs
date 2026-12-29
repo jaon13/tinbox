@@ -10,9 +10,7 @@ use crate::app::WhpxGuiApp;
 use crate::icons;
 use crate::theme::{
     backend_badge, card_frame, code_frame, icon_pill, pill_badge, port_chip,
-    render_numbered_log_line, status_dot, ACCENT_AMBER, ACCENT_AMBER_BG, ACCENT_BLUE,
-    ACCENT_EMERALD, ACCENT_EMERALD_BG, ACCENT_RED, ACCENT_RED_BG, BG_CARD, BG_CARD_SELECTED,
-    BG_ELEVATED, BG_PANEL, BORDER_ACTIVE, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
+    render_numbered_log_line, status_dot,
 };
 use crate::win_shell::open_url;
 
@@ -44,8 +42,8 @@ pub fn render_stacks_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
 
 fn render_stack_selector_bar(app: &mut WhpxGuiApp, ui: &mut Ui) {
     egui::Frame::new()
-        .fill(BG_PANEL)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+        .fill(crate::theme::palette().bg_panel)
+        .stroke(Stroke::new(1.0_f32, crate::theme::palette().border_subtle))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::symmetric(14, 10))
         .show(ui, |ui| {
@@ -54,7 +52,7 @@ fn render_stack_selector_bar(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     RichText::new(format!("{} Stacks (Compose)", icons::STACK))
                         .size(14.5)
                         .strong()
-                        .color(TEXT_PRIMARY),
+                        .color(crate::theme::palette().text_primary),
                 );
                 ui.separator();
 
@@ -81,18 +79,22 @@ fn render_stack_selector_bar(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     );
                     let btn = egui::Button::new(RichText::new(label).size(12.5).strong().color(
                         if selected {
-                            TEXT_PRIMARY
+                            crate::theme::palette().text_primary
                         } else {
-                            TEXT_SECONDARY
+                            crate::theme::palette().text_secondary
                         },
                     ))
-                    .fill(if selected { BG_CARD_SELECTED } else { BG_CARD })
+                    .fill(if selected {
+                        crate::theme::palette().bg_card_selected
+                    } else {
+                        crate::theme::palette().bg_card
+                    })
                     .stroke(Stroke::new(
                         1.0_f32,
                         if selected {
-                            BORDER_ACTIVE
+                            crate::theme::palette().border_active
                         } else {
-                            BORDER_SUBTLE
+                            crate::theme::palette().border_subtle
                         },
                     ))
                     .corner_radius(CornerRadius::same(7));
@@ -110,13 +112,21 @@ fn render_stack_selector_bar(app: &mut WhpxGuiApp, ui: &mut Ui) {
 
 fn render_stack_toolbar(app: &mut WhpxGuiApp, ui: &mut Ui) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new("Project:").size(12.5).color(TEXT_SECONDARY));
+        ui.label(
+            RichText::new("Project:")
+                .size(12.5)
+                .color(crate::theme::palette().text_secondary),
+        );
         ui.add(
             egui::TextEdit::singleline(&mut app.stack_editor.draft_project)
                 .desired_width(145.0)
                 .hint_text("stack-name"),
         );
-        ui.label(RichText::new("File:").size(12.5).color(TEXT_SECONDARY));
+        ui.label(
+            RichText::new("File:")
+                .size(12.5)
+                .color(crate::theme::palette().text_secondary),
+        );
         ui.add(
             egui::TextEdit::singleline(&mut app.stack_editor.compose_path)
                 .desired_width(250.0)
@@ -127,10 +137,13 @@ fn render_stack_toolbar(app: &mut WhpxGuiApp, ui: &mut Ui) {
             let del_btn = egui::Button::new(
                 RichText::new(format!("{} Delete", icons::TRASH))
                     .size(12.0)
-                    .color(ACCENT_RED),
+                    .color(crate::theme::palette().accent_red),
             )
-            .fill(ACCENT_RED_BG)
-            .stroke(Stroke::new(1.0_f32, ACCENT_RED.linear_multiply(0.45)))
+            .fill(crate::theme::palette().accent_red_bg)
+            .stroke(Stroke::new(
+                1.0_f32,
+                crate::theme::palette().accent_red.linear_multiply(0.45),
+            ))
             .corner_radius(CornerRadius::same(7));
             if ui.add(del_btn).clicked() {
                 let proj = app.stack_editor.draft_project.trim().to_owned();
@@ -142,10 +155,13 @@ fn render_stack_toolbar(app: &mut WhpxGuiApp, ui: &mut Ui) {
             let stop_btn = egui::Button::new(
                 RichText::new(format!("{} Stop", icons::STOP))
                     .size(12.0)
-                    .color(ACCENT_AMBER),
+                    .color(crate::theme::palette().accent_amber),
             )
-            .fill(ACCENT_AMBER_BG)
-            .stroke(Stroke::new(1.0_f32, ACCENT_AMBER.linear_multiply(0.45)))
+            .fill(crate::theme::palette().accent_amber_bg)
+            .stroke(Stroke::new(
+                1.0_f32,
+                crate::theme::palette().accent_amber.linear_multiply(0.45),
+            ))
             .corner_radius(CornerRadius::same(7));
             if ui.add(stop_btn).clicked() {
                 let proj = app.stack_editor.draft_project.trim().to_owned();
@@ -164,7 +180,7 @@ fn render_stack_toolbar(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     .strong()
                     .color(Color32::WHITE),
             )
-            .fill(ACCENT_BLUE)
+            .fill(crate::theme::palette().accent_blue)
             .corner_radius(CornerRadius::same(7));
             if ui.add(deploy_btn).clicked() && save_compose_file(app) {
                 let project = sanitize_project_name(&app.stack_editor.draft_project);
@@ -206,8 +222,8 @@ fn save_compose_file(app: &mut WhpxGuiApp) -> bool {
 
 fn render_compose_editor_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
     egui::Frame::new()
-        .fill(BG_PANEL)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+        .fill(crate::theme::palette().bg_panel)
+        .stroke(Stroke::new(1.0_f32, crate::theme::palette().border_subtle))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(14))
         .show(ui, |ui| {
@@ -220,7 +236,7 @@ fn render_compose_editor_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     )
                     .size(13.5)
                     .strong()
-                    .color(TEXT_PRIMARY),
+                    .color(crate::theme::palette().text_primary),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let lines = app.stack_editor.yaml_text.lines().count().max(1);
@@ -233,14 +249,14 @@ fn render_compose_editor_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
                         ui,
                         &format!("{lines} lines · {status}"),
                         if app.stack_editor.dirty {
-                            ACCENT_AMBER
+                            crate::theme::palette().accent_amber
                         } else {
-                            ACCENT_EMERALD
+                            crate::theme::palette().accent_emerald
                         },
                         if app.stack_editor.dirty {
-                            ACCENT_AMBER_BG
+                            crate::theme::palette().accent_amber_bg
                         } else {
-                            ACCENT_EMERALD_BG
+                            crate::theme::palette().accent_emerald_bg
                         },
                     );
                 });
@@ -262,7 +278,7 @@ fn render_compose_editor_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
                                 RichText::new(gutter_text)
                                     .size(12.5)
                                     .monospace()
-                                    .color(TEXT_MUTED),
+                                    .color(crate::theme::palette().text_muted),
                             );
                             ui.separator();
                             let resp = ui.add_sized(
@@ -290,8 +306,8 @@ fn render_live_services_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
         .cloned();
 
     egui::Frame::new()
-        .fill(BG_PANEL)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+        .fill(crate::theme::palette().bg_panel)
+        .stroke(Stroke::new(1.0_f32, crate::theme::palette().border_subtle))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(14))
         .show(ui, |ui| {
@@ -304,7 +320,7 @@ fn render_live_services_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     )
                     .size(13.5)
                     .strong()
-                    .color(TEXT_PRIMARY),
+                    .color(crate::theme::palette().text_primary),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
@@ -337,13 +353,13 @@ fn render_live_services_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
                                 RichText::new(&svc.service)
                                     .size(13.5)
                                     .strong()
-                                    .color(TEXT_PRIMARY),
+                                    .color(crate::theme::palette().text_primary),
                             );
                             ui.label(
                                 RichText::new(&svc.container_name)
                                     .size(11.5)
                                     .monospace()
-                                    .color(TEXT_MUTED),
+                                    .color(crate::theme::palette().text_muted),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
@@ -354,11 +370,16 @@ fn render_live_services_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
                                             ui,
                                             icons::CHECK_CIRCLE,
                                             "RUNNING",
-                                            ACCENT_EMERALD,
-                                            ACCENT_EMERALD_BG,
+                                            crate::theme::palette().accent_emerald,
+                                            crate::theme::palette().accent_emerald_bg,
                                         );
                                     } else {
-                                        pill_badge(ui, "STOPPED", TEXT_SECONDARY, BG_ELEVATED);
+                                        pill_badge(
+                                            ui,
+                                            "STOPPED",
+                                            crate::theme::palette().text_secondary,
+                                            crate::theme::palette().bg_elevated,
+                                        );
                                     }
                                 },
                             );
@@ -369,7 +390,7 @@ fn render_live_services_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
                                 RichText::new(format!("Image: {}  ·  PID: {}", svc.image, pid_str))
                                     .size(11.5)
                                     .monospace()
-                                    .color(TEXT_SECONDARY),
+                                    .color(crate::theme::palette().text_secondary),
                             );
                             for pf in &svc.ports {
                                 if port_chip(ui, pf.host_port, pf.guest_port) {
@@ -384,7 +405,10 @@ fn render_live_services_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     ui.add_space(8.0);
                 }
             } else {
-                ui.label(RichText::new(app.i18n.t("stacks.empty")).color(TEXT_MUTED));
+                ui.label(
+                    RichText::new(app.i18n.t("stacks.empty"))
+                        .color(crate::theme::palette().text_muted),
+                );
                 ui.add_space(8.0);
             }
 
@@ -392,7 +416,7 @@ fn render_live_services_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
                 RichText::new(format!("{} Aggregated Stack Logs", icons::TERMINAL_WINDOW))
                     .size(12.5)
                     .strong()
-                    .color(TEXT_SECONDARY),
+                    .color(crate::theme::palette().text_secondary),
             );
             ui.add_space(6.0);
             code_frame().show(ui, |ui| {
@@ -406,7 +430,7 @@ fn render_live_services_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
                                 RichText::new(app.i18n.t("stacks.no_logs"))
                                     .size(11.5)
                                     .monospace()
-                                    .color(TEXT_MUTED),
+                                    .color(crate::theme::palette().text_muted),
                             );
                         } else {
                             for (idx, line) in app.stack_editor.logs_text.lines().enumerate() {

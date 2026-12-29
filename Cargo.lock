@@ -2532,7 +2532,16 @@ dependencies = [
  "sha2",
  "smoltcp",
  "tar",
+ "tinbox-proto",
  "ureq",
+]
+
+[[package]]
+name = "tinbox-proto"
+version = "0.3.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

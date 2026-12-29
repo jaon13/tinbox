@@ -1,4 +1,4 @@
-//! Elevated OrbStack-grade dark theme, Korean/Latin + Phosphor vector icon font setup,
+//! Elevated OrbStack-grade dark/light theme, Korean/Latin + Phosphor vector icon font setup,
 //! and reusable styled widgets (halo status indicators, pills, segmented tabs, log lines).
 
 use std::fs;
@@ -11,77 +11,61 @@ use eframe::egui::{
 };
 
 use crate::icons;
+pub use crate::theme_palette::*;
 
-// Elevated OrbStack-grade dark palette
-pub const BG_WINDOW: Color32 = Color32::from_rgb(13, 15, 20); // #0D0F14 base
-pub const BG_SIDEBAR: Color32 = Color32::from_rgb(19, 22, 30); // #13161E sidebar
-pub const BG_PANEL: Color32 = Color32::from_rgb(22, 26, 36); // #161A24 surface
-pub const BG_CARD: Color32 = Color32::from_rgb(26, 30, 40); // #1A1E28 card
-pub const BG_ELEVATED: Color32 = Color32::from_rgb(35, 40, 54); // #232836 elevated header/pill
-pub const BG_CARD_HOVER: Color32 = Color32::from_rgb(38, 44, 60);
-pub const BG_CARD_SELECTED: Color32 = Color32::from_rgb(30, 41, 64);
-pub const BG_INPUT: Color32 = Color32::from_rgb(16, 19, 26);
-pub const BG_CODE: Color32 = Color32::from_rgb(11, 14, 20);
+/// Configures OrbStack-grade dark/light visuals and generous spacing on the `egui::Context`.
+pub fn apply_orbstack_theme(ctx: &egui::Context, setting: &str) -> ResolvedTheme {
+    let resolved = resolve_theme(setting, ctx.system_theme());
+    set_active_theme(resolved);
+    let p = palette();
 
-pub const BORDER_SUBTLE: Color32 = Color32::from_rgb(42, 49, 66); // #2A3142 hairline 1px
-pub const BORDER_ACTIVE: Color32 = Color32::from_rgb(59, 130, 246); // #3B82F6 primary accent
+    let mut visuals = match resolved {
+        ResolvedTheme::Dark => Visuals::dark(),
+        ResolvedTheme::Light => Visuals::light(),
+    };
+    visuals.window_fill = p.bg_panel;
+    visuals.panel_fill = p.bg_window;
+    visuals.faint_bg_color = p.bg_card;
+    visuals.extreme_bg_color = p.bg_input;
+    visuals.code_bg_color = p.bg_code;
 
-pub const TEXT_PRIMARY: Color32 = Color32::from_rgb(240, 244, 252);
-pub const TEXT_SECONDARY: Color32 = Color32::from_rgb(156, 168, 192);
-pub const TEXT_MUTED: Color32 = Color32::from_rgb(107, 119, 145);
-
-pub const ACCENT_BLUE: Color32 = Color32::from_rgb(59, 130, 246); // #3B82F6
-pub const ACCENT_BLUE_BG: Color32 = Color32::from_rgb(24, 42, 74);
-pub const ACCENT_INDIGO: Color32 = Color32::from_rgb(99, 102, 241); // #6366F1
-pub const ACCENT_INDIGO_BG: Color32 = Color32::from_rgb(38, 36, 74);
-pub const ACCENT_EMERALD: Color32 = Color32::from_rgb(16, 185, 129); // #10B981
-pub const ACCENT_EMERALD_BG: Color32 = Color32::from_rgb(15, 51, 41);
-pub const ACCENT_AMBER: Color32 = Color32::from_rgb(245, 158, 11); // #F59E0B (WHPX amber)
-pub const ACCENT_AMBER_BG: Color32 = Color32::from_rgb(59, 43, 17);
-pub const ACCENT_SKY: Color32 = Color32::from_rgb(56, 189, 248); // #38BDF8 (OpenVMM sky)
-pub const ACCENT_SKY_BG: Color32 = Color32::from_rgb(18, 49, 68);
-pub const ACCENT_RED: Color32 = Color32::from_rgb(248, 113, 113);
-pub const ACCENT_RED_BG: Color32 = Color32::from_rgb(66, 26, 33);
-
-/// Configures OrbStack-grade dark visuals and generous spacing on the `egui::Context`.
-pub fn apply_orbstack_theme(ctx: &egui::Context) {
-    let mut visuals = Visuals::dark();
-    visuals.window_fill = BG_PANEL;
-    visuals.panel_fill = BG_WINDOW;
-    visuals.faint_bg_color = BG_CARD;
-    visuals.extreme_bg_color = BG_INPUT;
-    visuals.code_bg_color = BG_CODE;
-
-    visuals.window_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
+    visuals.window_stroke = Stroke::new(1.0_f32, p.border_subtle);
     visuals.window_corner_radius = CornerRadius::same(10);
 
-    visuals.widgets.noninteractive.bg_fill = BG_PANEL;
-    visuals.widgets.noninteractive.weak_bg_fill = BG_CARD;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+    visuals.widgets.noninteractive.bg_fill = p.bg_panel;
+    visuals.widgets.noninteractive.weak_bg_fill = p.bg_card;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.border_subtle);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
     visuals.widgets.noninteractive.corner_radius = CornerRadius::same(8);
 
-    visuals.widgets.inactive.bg_fill = BG_ELEVATED;
-    visuals.widgets.inactive.weak_bg_fill = BG_ELEVATED;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, BORDER_SUBTLE);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+    visuals.widgets.inactive.bg_fill = p.bg_elevated;
+    visuals.widgets.inactive.weak_bg_fill = p.bg_elevated;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border_subtle);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
     visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
 
-    visuals.widgets.hovered.bg_fill = BG_CARD_HOVER;
-    visuals.widgets.hovered.weak_bg_fill = BG_CARD_HOVER;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, ACCENT_BLUE);
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+    visuals.widgets.hovered.bg_fill = p.bg_card_hover;
+    visuals.widgets.hovered.weak_bg_fill = p.bg_card_hover;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.accent_blue);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
     visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
 
-    visuals.widgets.active.bg_fill = BG_CARD_SELECTED;
-    visuals.widgets.active.weak_bg_fill = BG_CARD_SELECTED;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, BORDER_ACTIVE);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, TEXT_PRIMARY);
+    visuals.widgets.active.bg_fill = p.bg_card_selected;
+    visuals.widgets.active.weak_bg_fill = p.bg_card_selected;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.border_active);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.text_primary);
     visuals.widgets.active.corner_radius = CornerRadius::same(8);
 
-    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(59, 130, 246, 72);
-    visuals.selection.stroke = Stroke::new(1.0_f32, ACCENT_BLUE);
+    visuals.selection.bg_fill = match resolved {
+        ResolvedTheme::Dark => Color32::from_rgba_unmultiplied(59, 130, 246, 72),
+        ResolvedTheme::Light => Color32::from_rgba_unmultiplied(37, 99, 235, 52),
+    };
+    visuals.selection.stroke = Stroke::new(1.0_f32, p.accent_blue);
 
+    ctx.set_theme(match resolved {
+        ResolvedTheme::Dark => egui::ThemePreference::Dark,
+        ResolvedTheme::Light => egui::ThemePreference::Light,
+    });
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
@@ -90,6 +74,8 @@ pub fn apply_orbstack_theme(ctx: &egui::Context) {
     style.spacing.window_margin = Margin::same(16);
     style.spacing.indent = 14.0;
     ctx.set_style(style);
+
+    resolved
 }
 
 /// Loads Windows system Latin + active-language CJK fonts (`C:\Windows\Fonts\`) dynamically
@@ -192,18 +178,20 @@ pub fn install_fonts(ctx: &egui::Context, lang_code: &str) -> bool {
 
 /// Standard rounded card container frame with generous 14px padding and hairline stroke.
 pub fn card_frame() -> Frame {
+    let p = palette();
     Frame::new()
-        .fill(BG_CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+        .fill(p.bg_card)
+        .stroke(Stroke::new(1.0_f32, p.border_subtle))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(14))
 }
 
 /// Elevated code/log viewer frame.
 pub fn code_frame() -> Frame {
+    let p = palette();
     Frame::new()
-        .fill(BG_CODE)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+        .fill(p.bg_code)
+        .stroke(Stroke::new(1.0_f32, p.border_subtle))
         .corner_radius(CornerRadius::same(8))
         .inner_margin(Margin::same(12))
 }
@@ -211,6 +199,7 @@ pub fn code_frame() -> Frame {
 /// Renders an emerald running indicator with a subtle translucent halo ring,
 /// or a crisp muted/red dot when stopped or errored.
 pub fn status_dot(ui: &mut Ui, running: bool, has_error: bool) {
+    let p = palette();
     let (rect, _) = ui.allocate_exact_size(Vec2::new(14.0, 14.0), Sense::hover());
     let center = rect.center();
     if running {
@@ -224,16 +213,16 @@ pub fn status_dot(ui: &mut Ui, running: bool, has_error: bool) {
             6.5,
             Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(16, 185, 129, 95)),
         );
-        ui.painter().circle_filled(center, 3.6, ACCENT_EMERALD);
+        ui.painter().circle_filled(center, 3.6, p.accent_emerald);
     } else if has_error {
         ui.painter().circle_filled(
             center,
             6.0,
             Color32::from_rgba_unmultiplied(248, 113, 113, 45),
         );
-        ui.painter().circle_filled(center, 3.6, ACCENT_RED);
+        ui.painter().circle_filled(center, 3.6, p.accent_red);
     } else {
-        ui.painter().circle_filled(center, 3.6, TEXT_MUTED);
+        ui.painter().circle_filled(center, 3.6, p.text_muted);
     }
 }
 
@@ -257,25 +246,33 @@ pub fn icon_pill(ui: &mut Ui, icon: &str, label: &str, fg: Color32, bg: Color32)
     pill_badge(ui, &format!("{icon} {label}"), fg, bg);
 }
 
-/// Renders a backend badge (`WHPX` in `#F59E0B` amber + lightning, `OpenVMM` in `#38BDF8` sky + stack).
+/// Renders a backend badge (`WHPX` in amber + lightning, `OpenVMM` in sky + stack).
 pub fn backend_badge(ui: &mut Ui, backend: &str) {
+    let p = palette();
     if backend.eq_ignore_ascii_case("openvmm") {
-        icon_pill(ui, icons::STACK, "OpenVMM", ACCENT_SKY, ACCENT_SKY_BG);
+        icon_pill(ui, icons::STACK, "OpenVMM", p.accent_sky, p.accent_sky_bg);
     } else {
-        icon_pill(ui, icons::LIGHTNING, "WHPX", ACCENT_AMBER, ACCENT_AMBER_BG);
+        icon_pill(
+            ui,
+            icons::LIGHTNING,
+            "WHPX",
+            p.accent_amber,
+            p.accent_amber_bg,
+        );
     }
 }
 
 /// Renders a clickable port chip (`:18085  [arrow-square-out]`) that returns `true` when clicked.
 pub fn port_chip(ui: &mut Ui, host_port: u16, guest_port: u16) -> bool {
+    let p = palette();
     let btn = egui::Button::new(
         RichText::new(format!(":{host_port}  {}", icons::ARROW_SQUARE_OUT))
             .size(11.5)
             .monospace()
-            .color(ACCENT_EMERALD),
+            .color(p.accent_emerald),
     )
-    .fill(ACCENT_EMERALD_BG)
-    .stroke(Stroke::new(1.0_f32, ACCENT_EMERALD.linear_multiply(0.5)))
+    .fill(p.accent_emerald_bg)
+    .stroke(Stroke::new(1.0_f32, p.accent_emerald.linear_multiply(0.5)))
     .corner_radius(CornerRadius::same(6));
     ui.add(btn)
         .on_hover_text(format!("http://127.0.0.1:{host_port} → :{guest_port}"))
@@ -284,14 +281,15 @@ pub fn port_chip(ui: &mut Ui, host_port: u16, guest_port: u16) -> bool {
 
 /// Renders a labeled progress bar for Stats telemetry.
 pub fn stat_progress_bar(ui: &mut Ui, label: &str, value_text: &str, ratio: f32, fill: Color32) {
+    let p = palette();
     ui.horizontal(|ui| {
-        ui.label(RichText::new(label).size(12.5).color(TEXT_SECONDARY));
+        ui.label(RichText::new(label).size(12.5).color(p.text_secondary));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(
                 RichText::new(value_text)
                     .size(12.5)
                     .monospace()
-                    .color(TEXT_PRIMARY),
+                    .color(p.text_primary),
             );
         });
     });
@@ -299,31 +297,115 @@ pub fn stat_progress_bar(ui: &mut Ui, label: &str, value_text: &str, ratio: f32,
     let desired = Vec2::new(ui.available_width(), 9.0);
     let (rect, _) = ui.allocate_exact_size(desired, Sense::hover());
     ui.painter()
-        .rect_filled(rect, CornerRadius::same(4), BG_INPUT);
+        .rect_filled(rect, CornerRadius::same(4), p.bg_input);
     let mut fill_rect = rect;
     fill_rect.set_width((rect.width() * clamped).max(if clamped > 0.0 { 4.0 } else { 0.0 }));
     ui.painter()
         .rect_filled(fill_rect, CornerRadius::same(4), fill);
 }
 
+/// Maps an OCI registry host to a neutral monogram letter and semantic colors (zero brand logos).
+#[must_use]
+pub fn registry_monogram_spec(registry: &str) -> (&'static str, Color32, Color32) {
+    let p = palette();
+    let lower = registry.trim().to_ascii_lowercase();
+    if lower == "docker.io"
+        || lower == "registry-1.docker.io"
+        || lower == "index.docker.io"
+        || lower.ends_with(".docker.io")
+    {
+        ("D", p.accent_blue, p.accent_blue_bg)
+    } else if lower == "ghcr.io" {
+        ("G", p.accent_indigo, p.accent_indigo_bg)
+    } else if lower == "quay.io" {
+        ("Q", p.accent_amber, p.accent_amber_bg)
+    } else {
+        ("R", p.text_secondary, p.bg_elevated)
+    }
+}
+
+/// Renders a neutral colored monogram chip (`D`/`G`/`Q`/`R`) followed by the registry host name.
+pub fn registry_badge(ui: &mut Ui, registry: &str) {
+    let p = palette();
+    let (letter, fg, bg) = registry_monogram_spec(registry);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        Frame::new()
+            .fill(bg)
+            .stroke(Stroke::new(1.0_f32, fg.linear_multiply(0.5)))
+            .corner_radius(CornerRadius::same(5))
+            .inner_margin(Margin::symmetric(5, 1))
+            .show(ui, |ui| {
+                ui.label(RichText::new(letter).size(10.5).strong().color(fg));
+            });
+        ui.label(
+            RichText::new(registry)
+                .size(12.0)
+                .strong()
+                .color(p.text_primary),
+        );
+    });
+}
+
+/// Renders a clickable neutral monogram selector chip (`[D] docker.io`) returning `true` on click.
+pub fn registry_select_chip(ui: &mut Ui, registry: &str, selected: bool) -> bool {
+    let p = palette();
+    let (letter, fg, bg) = registry_monogram_spec(registry);
+    let frame_bg = if selected { bg } else { p.bg_elevated };
+    let border = if selected { fg } else { p.border_subtle };
+    let text_color = if selected { fg } else { p.text_secondary };
+    let resp = Frame::new()
+        .fill(frame_bg)
+        .stroke(Stroke::new(1.0_f32, border))
+        .corner_radius(CornerRadius::same(6))
+        .inner_margin(Margin::symmetric(7, 3))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                ui.label(RichText::new(letter).size(10.5).strong().color(fg));
+                ui.label(RichText::new(registry).size(11.0).color(text_color));
+            });
+        })
+        .response;
+    resp.interact(Sense::click()).clicked()
+}
+
 /// Renders a single numbered monospace log line with subtle semantic coloring.
 pub fn render_numbered_log_line(ui: &mut Ui, line_no: usize, line: &str) {
+    let p = palette();
     let color = if line.contains("ERR") || line.contains("error") || line.contains("FAIL") {
-        ACCENT_RED
+        p.accent_red
     } else if line.contains("READY]") || line.contains("OK") {
-        ACCENT_EMERALD
+        p.accent_emerald
     } else if line.contains("[WHPX-CTR-INIT]") || line.contains("fwd ") {
-        ACCENT_SKY
+        p.accent_sky
     } else {
-        TEXT_PRIMARY
+        p.text_primary
     };
     ui.horizontal(|ui| {
         ui.label(
             RichText::new(format!("{line_no:>3}"))
                 .size(11.0)
                 .monospace()
-                .color(TEXT_MUTED),
+                .color(p.text_muted),
         );
         ui.label(RichText::new(line).size(11.5).monospace().color(color));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn maps_registries_to_neutral_monograms() {
+        let p = palette();
+        assert_eq!(registry_monogram_spec("docker.io").0, "D");
+        assert_eq!(registry_monogram_spec("registry-1.docker.io").0, "D");
+        assert_eq!(registry_monogram_spec("ghcr.io").0, "G");
+        assert_eq!(registry_monogram_spec("quay.io").0, "Q");
+        let (custom, fg, _) = registry_monogram_spec("registry.example.internal");
+        assert_eq!(custom, "R");
+        assert_eq!(fg, p.text_secondary);
+    }
 }

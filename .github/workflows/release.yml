@@ -7,9 +7,14 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag / version (e.g. v0.1.0)"
+        description: "Release tag / version (e.g. v0.3.0)"
         required: true
-        default: "v0.1.0"
+        default: "v0.3.0"
+      publish_crates:
+        description: "Also publish tinbox-proto, tinbox, and tinbox-ui to crates.io"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -19,11 +24,27 @@ env:
 
 jobs:
   build-init:
-    name: Build guest init (musl static)
+    name: Build guest binaries (musl static)
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Install musl-tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+
+      - name: Install Rust toolchain (musl target)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: crates/tinbox-guestd
 
       - name: Compile static whpx-ctr-init (Alpine 3.21 musl)
         run: |
@@ -33,11 +54,22 @@ jobs:
           file whpx-ctr-init
           sha256sum whpx-ctr-init
 
-      - name: Upload whpx-ctr-init artifact
+      - name: Compile static tinbox-guestd (Rust musl)
+        run: |
+          set -euo pipefail
+          cargo build --release --manifest-path crates/tinbox-guestd/Cargo.toml --target x86_64-unknown-linux-musl
+          cp crates/tinbox-guestd/target/x86_64-unknown-linux-musl/release/tinbox-guestd tinbox-guestd
+          strip tinbox-guestd
+          file tinbox-guestd
+          sha256sum tinbox-guestd
+
+      - name: Upload guest-binaries artifact
         uses: actions/upload-artifact@v4
         with:
-          name: whpx-ctr-init
-          path: whpx-ctr-init
+          name: guest-binaries
+          path: |
+            whpx-ctr-init
+            tinbox-guestd
           if-no-files-found: error
 
   build-windows:
@@ -77,18 +109,14 @@ jobs:
       - name: Build release binaries
         run: cargo build --release --workspace
 
-      - name: Download whpx-ctr-init artifact
+      - name: Download guest-binaries artifact
         uses: actions/download-artifact@v4
         with:
-          name: whpx-ctr-init
+          name: guest-binaries
           path: artifacts
 
-      - name: Package ZIP & SHA256SUMS
-        shell: pwsh
-        run: |
-          pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/build-release.ps1 `
-            -Version "${{ steps.meta.outputs.tag }}" `
-            -SkipBuild
+      - name: Package ZIP & SHA256SUMS (Python)
+        run: python scripts/build_release.py --version "${{ steps.meta.outputs.tag }}" --skip-build
 
       - name: Upload unsigned release bundle (SignPath handoff)
         uses: actions/upload-artifact@v4
@@ -109,3 +137,75 @@ jobs:
           files: |
             dist/tinbox-${{ steps.meta.outputs.tag }}-x86_64-pc-windows-msvc.zip
             dist/SHA256SUMS
+
+  publish-crates:
+    name: Publish crates to crates.io
+    needs: build-windows
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_crates == true)
+    runs-on: windows-latest
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Publish tinbox-proto, tinbox, and tinbox-ui in dependency order
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:CARGO_REGISTRY_TOKEN)) {
+            throw "CARGO_REGISTRY_TOKEN secret is missing."
+          }
+
+          function Get-CrateVersion([string]$manifestPath) {
+            $match = Select-String -Path $manifestPath -Pattern '^version\s*=\s*"([^"]+)"' | Select-Object -First 1
+            if (-not $match) { throw "Could not read version from $manifestPath" }
+            return $match.Matches[0].Groups[1].Value
+          }
+
+          function Test-CratePublished([string]$crate, [string]$ver) {
+            try {
+              $resp = Invoke-WebRequest -Uri "https://crates.io/api/v1/crates/$crate/$ver" `
+                -Headers @{ "User-Agent" = "tinbox-release-ci (https://github.com/jaon13/tinbox)" } `
+                -UseBasicParsing -TimeoutSec 20
+              return ($resp.StatusCode -eq 200)
+            } catch {
+              return $false
+            }
+          }
+
+          function Wait-CrateIndexed([string]$crate, [string]$ver) {
+            for ($i = 1; $i -le 18; $i++) {
+              if (Test-CratePublished $crate $ver) {
+                Write-Host "[OK] $crate $ver visible on crates.io; settling 15s for sparse index..."
+                Start-Sleep -Seconds 15
+                return
+              }
+              Write-Host "Waiting for $crate $ver to appear on crates.io ($i/18)..."
+              Start-Sleep -Seconds 10
+            }
+            throw "Timed out waiting for $crate $ver on crates.io index."
+          }
+
+          function Publish-IfNeeded([string]$crate, [string]$manifestPath) {
+            $ver = Get-CrateVersion $manifestPath
+            if (Test-CratePublished $crate $ver) {
+              Write-Host "[SKIP] $crate $ver is already published on crates.io."
+              return
+            }
+            Write-Host "=== Publishing $crate $ver ==="
+            cargo publish -p $crate --locked
+            if ($LASTEXITCODE -ne 0) {
+              throw "cargo publish failed for $crate $ver (exit $LASTEXITCODE)"
+            }
+            Wait-CrateIndexed $crate $ver
+          }
+
+          Publish-IfNeeded "tinbox-proto" "crates/tinbox-proto/Cargo.toml"
+          Publish-IfNeeded "tinbox" "Cargo.toml"
+          Publish-IfNeeded "tinbox-ui" "crates/tinbox-ui/Cargo.toml"

@@ -18,15 +18,17 @@ pub enum CaptureShot {
     ComposeSplit,
     Network,
     SnapshotsPalette,
+    Images,
     Settings,
 }
 
 impl CaptureShot {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Containers,
         Self::ComposeSplit,
         Self::Network,
         Self::SnapshotsPalette,
+        Self::Images,
         Self::Settings,
     ];
 
@@ -37,6 +39,7 @@ impl CaptureShot {
             Self::ComposeSplit => "gui_compose_split.png",
             Self::Network => "gui_network.png",
             Self::SnapshotsPalette => "gui_snapshots_palette.png",
+            Self::Images => "gui_images.png",
             Self::Settings => "gui_settings.png",
         }
     }
@@ -48,6 +51,7 @@ impl CaptureShot {
             Self::ComposeSplit => NavView::Stacks,
             Self::Network => NavView::Network,
             Self::SnapshotsPalette => NavView::Snapshots,
+            Self::Images => NavView::Images,
             Self::Settings => NavView::Settings,
         }
     }

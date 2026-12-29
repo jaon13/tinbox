@@ -10,9 +10,13 @@ mod icons;
 mod model;
 mod ops;
 mod ops_actions;
+mod ops_registry;
+mod ops_vm;
 mod theme;
+mod theme_palette;
 mod tray;
 mod tray_ffi;
+mod tray_win;
 mod views;
 mod win_shell;
 
@@ -32,6 +36,7 @@ struct CliArgs {
     smoke_idle_ms: Option<u64>,
     supervise_id: Option<String>,
     lang: Option<String>,
+    theme: Option<String>,
     minimized: bool,
     show_help: bool,
 }
@@ -80,6 +85,13 @@ fn parse_cli_args(args: &[String]) -> Result<CliArgs, String> {
                 parsed.lang = Some(val.clone());
                 i += 2;
             }
+            "--theme" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Missing mode after --theme".to_owned())?;
+                parsed.theme = Some(val.clone());
+                i += 2;
+            }
             "__supervise" => {
                 let id = args
                     .get(i + 1)
@@ -102,10 +114,11 @@ fn print_help() {
         "tinbox-ui — OrbStack-style native Windows desktop GUI for tinbox\n\
          Icons: {} ({} License)\n\n\
          USAGE:\n\
-           tinbox-ui [--engine-root <dir>] [--lang <code>] [--minimized] [--capture-dir <dir>] [--smoke-idle-ms <ms>]\n\n\
+           tinbox-ui [--engine-root <dir>] [--lang <code>] [--theme <mode>] [--minimized] [--capture-dir <dir>] [--smoke-idle-ms <ms>]\n\n\
          OPTIONS:\n\
            --engine-root <dir>     Root directory containing .cache/ and artifacts/\n\
            --lang <code>           Override UI language (auto, en, ko, es, zh-CN, ja)\n\
+           --theme <mode>          Override UI theme (dark, light, system)\n\
            --minimized             Start hidden in the Windows system tray\n\
            --capture-dir <dir>     Render live views, save 4 PNG screenshots, and exit 0\n\
            --smoke-idle-ms <ms>    Run live idle window for <ms> ms and exit cleanly\n\
@@ -145,10 +158,23 @@ fn main() -> ExitCode {
         };
     }
 
+    let is_interactive = parsed.capture_dir.is_none() && parsed.smoke_idle_ms.is_none();
+    let _single_instance = if is_interactive {
+        match tray_win::SingleInstanceGuard::try_acquire("Local\\TinboxDesktopGuiSingleInstance") {
+            Some(guard) => Some(guard),
+            None => {
+                let _focused = tray_win::focus_existing_window_by_title(
+                    "Tinbox — Native Windows MicroVM Containers",
+                );
+                return ExitCode::SUCCESS;
+            }
+        }
+    } else {
+        None
+    };
+
     let saved_settings = tinbox::settings::load_settings(&engine_root);
-    let start_minimized = parsed.capture_dir.is_none()
-        && parsed.smoke_idle_ms.is_none()
-        && (parsed.minimized || saved_settings.start_minimized);
+    let start_minimized = is_interactive && (parsed.minimized || saved_settings.start_minimized);
 
     let mut viewport = ViewportBuilder::default()
         .with_title("Tinbox — Native Windows MicroVM Containers")
@@ -166,6 +192,7 @@ fn main() -> ExitCode {
     let capture_dir = parsed.capture_dir;
     let smoke_idle_ms = parsed.smoke_idle_ms;
     let lang_override = parsed.lang;
+    let theme_override = parsed.theme;
     let res = eframe::run_native(
         "tinbox-ui",
         native_options,
@@ -177,6 +204,7 @@ fn main() -> ExitCode {
                 smoke_idle_ms,
                 start_minimized,
                 lang_override,
+                theme_override,
             )))
         }),
     );
@@ -220,5 +248,16 @@ mod tests {
         let args = vec!["tinbox-ui".to_owned(), "--minimized".to_owned()];
         let parsed = parse_cli_args(&args).unwrap();
         assert!(parsed.minimized);
+    }
+
+    #[test]
+    fn parses_theme_flag() {
+        let args = vec![
+            "tinbox-ui".to_owned(),
+            "--theme".to_owned(),
+            "light".to_owned(),
+        ];
+        let parsed = parse_cli_args(&args).unwrap();
+        assert_eq!(parsed.theme.as_deref(), Some("light"));
     }
 }

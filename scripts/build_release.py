@@ -1,0 +1,126 @@
+#!/usr/bin/env python3
+"""Packages tinbox and tinbox-ui release binaries into a portable Windows ZIP with SHA256SUMS.
+
+Pure Python 3 stdlib only. Strictly forbids bundling GPL-2.0-only vmlinux ELF kernels,
+private signing keys (*.priv), or external openvmm.exe binaries in the archive.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import shutil
+import subprocess
+import sys
+import zipfile
+from pathlib import Path
+
+DOC_FILES = (
+    "LICENSE",
+    "LICENSE-MIT",
+    "LICENSE-APACHE",
+    "THIRD_PARTY_NOTICES.md",
+    "README.md",
+)
+
+FORBIDDEN_SUFFIXES = (".elf", ".priv")
+FORBIDDEN_NAMES = ("openvmm.exe",)
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def ensure_clean_stage(stage_dir: Path) -> None:
+    for item in stage_dir.rglob("*"):
+        if not item.is_file():
+            continue
+        name_lower = item.name.lower()
+        if name_lower.endswith(FORBIDDEN_SUFFIXES) or name_lower in FORBIDDEN_NAMES:
+            raise RuntimeError(f"Refusing to package forbidden file: {item}")
+
+
+def build_package(repo_root: Path, version: str, out_dir: Path, skip_build: bool) -> None:
+    if not skip_build:
+        subprocess.run(
+            ["cargo", "build", "--release", "--workspace"],
+            cwd=repo_root,
+            check=True,
+        )
+
+    files_to_copy: list[tuple[Path, str]] = [
+        (repo_root / "target" / "release" / "tinbox.exe", "tinbox.exe"),
+        (repo_root / "target" / "release" / "tinbox-ui.exe", "tinbox-ui.exe"),
+        (repo_root / "artifacts" / "whpx-ctr-init", "artifacts/whpx-ctr-init"),
+        (repo_root / "artifacts" / "tinbox-guestd", "artifacts/tinbox-guestd"),
+        (repo_root / "skills" / "tinbox" / "SKILL.md", "skills/tinbox/SKILL.md"),
+        (repo_root / "scripts" / "setup-runtime.ps1", "scripts/setup-runtime.ps1"),
+    ]
+    for doc in DOC_FILES:
+        files_to_copy.append((repo_root / doc, doc))
+
+    missing = [src for src, _ in files_to_copy if not src.is_file()]
+    if missing:
+        lines = "\n  - ".join(str(p) for p in missing)
+        raise FileNotFoundError(f"Required release input(s) missing:\n  - {lines}")
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    package_name = f"tinbox-{version}-x86_64-pc-windows-msvc"
+    stage_dir = out_dir / package_name
+    zip_path = out_dir / f"{package_name}.zip"
+
+    if stage_dir.exists():
+        shutil.rmtree(stage_dir)
+    if zip_path.exists():
+        zip_path.unlink()
+
+    for src, rel in files_to_copy:
+        dst = stage_dir / Path(rel)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+
+    ensure_clean_stage(stage_dir)
+
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zf:
+        for item in sorted(stage_dir.rglob("*")):
+            if item.is_file():
+                arcname = item.relative_to(stage_dir).as_posix()
+                zf.write(item, arcname=arcname)
+
+    checksums = [
+        (sha256_file(zip_path), zip_path.name),
+        (sha256_file(repo_root / "target" / "release" / "tinbox.exe"), "tinbox.exe"),
+        (sha256_file(repo_root / "target" / "release" / "tinbox-ui.exe"), "tinbox-ui.exe"),
+        (sha256_file(repo_root / "artifacts" / "whpx-ctr-init"), "artifacts/whpx-ctr-init"),
+        (sha256_file(repo_root / "artifacts" / "tinbox-guestd"), "artifacts/tinbox-guestd"),
+    ]
+    sums_path = out_dir / "SHA256SUMS"
+    sums_content = "\n".join(f"{digest}  {name}" for digest, name in checksums) + "\n"
+    sums_path.write_bytes(sums_content.encode("utf-8"))
+
+    print("\n=== Tinbox Release Package Ready ===")
+    print(f"  ZIP:         {zip_path} ({zip_path.stat().st_size} bytes)")
+    for digest, name in checksums:
+        print(f"  SHA256 ({name}): {digest}")
+    print(f"  SHA256SUMS:  {sums_path}")
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Package tinbox Windows portable release ZIP.")
+    parser.add_argument("--version", default="v0.3.0", help="Release tag/version (e.g. v0.3.0)")
+    parser.add_argument("--skip-build", action="store_true", help="Skip cargo build --release --workspace")
+    parser.add_argument("--out-dir", default="", help="Output directory (defaults to <repo>/dist)")
+    args = parser.parse_args()
+
+    repo_root = Path(__file__).resolve().parent.parent
+    out_dir = Path(args.out_dir).resolve() if args.out_dir else repo_root / "dist"
+    build_package(repo_root, args.version, out_dir, args.skip_build)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

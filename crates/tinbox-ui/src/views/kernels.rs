@@ -8,17 +8,16 @@ use tinbox::kernel::{
 use crate::app::WhpxGuiApp;
 use crate::icons;
 use crate::model::format_bytes;
-use crate::theme::{
-    backend_badge, card_frame, icon_pill, ACCENT_AMBER, ACCENT_AMBER_BG, ACCENT_BLUE,
-    ACCENT_EMERALD, ACCENT_EMERALD_BG, ACCENT_INDIGO, ACCENT_INDIGO_BG, ACCENT_RED, ACCENT_RED_BG,
-    BG_PANEL, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-};
+use crate::theme::{backend_badge, card_frame, icon_pill};
 
 /// Renders the Kernels management view with GPL-2.0-only separation notice and verification badges.
 pub fn render_kernels_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
     egui::Frame::new()
-        .fill(ACCENT_AMBER_BG)
-        .stroke(Stroke::new(1.0_f32, ACCENT_AMBER.linear_multiply(0.55)))
+        .fill(crate::theme::palette().accent_amber_bg)
+        .stroke(Stroke::new(
+            1.0_f32,
+            crate::theme::palette().accent_amber.linear_multiply(0.55),
+        ))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(14))
         .show(ui, |ui| {
@@ -28,21 +27,21 @@ pub fn render_kernels_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     ui,
                     icons::SHIELD_CHECK,
                     "GPL-2.0-only EXTERNAL",
-                    ACCENT_AMBER,
-                    BG_PANEL,
+                    crate::theme::palette().accent_amber,
+                    crate::theme::palette().bg_panel,
                 );
                 ui.label(
                     RichText::new(app.i18n.t("kernels.policy_title"))
                         .size(13.5)
                         .strong()
-                        .color(TEXT_PRIMARY),
+                        .color(crate::theme::palette().text_primary),
                 );
             });
             ui.add_space(4.0);
             ui.label(
                 RichText::new(KERNEL_LICENSE_NOTICE)
                     .size(12.0)
-                    .color(TEXT_PRIMARY),
+                    .color(crate::theme::palette().text_primary),
             );
             ui.label(
                 RichText::new(format!(
@@ -50,7 +49,7 @@ pub fn render_kernels_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
                 ))
                 .size(11.0)
                 .monospace()
-                .color(TEXT_SECONDARY),
+                .color(crate::theme::palette().text_secondary),
             );
         });
 
@@ -66,7 +65,7 @@ pub fn render_kernels_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
             .strong()
             .color(Color32::WHITE),
         )
-        .fill(ACCENT_BLUE)
+        .fill(crate::theme::palette().accent_blue)
         .corner_radius(CornerRadius::same(7));
         if ui.add(fetch_btn).clicked() {
             app.kernel_form.open_fetch = true;
@@ -107,7 +106,7 @@ fn render_backend_kernel_card(app: &mut WhpxGuiApp, ui: &mut Ui, entry: &Backend
                 RichText::new(format!("Source: {}", entry.source))
                     .size(12.5)
                     .monospace()
-                    .color(TEXT_SECONDARY),
+                    .color(crate::theme::palette().text_secondary),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
@@ -136,38 +135,50 @@ fn render_backend_kernel_card(app: &mut WhpxGuiApp, ui: &mut Ui, entry: &Backend
                         ui,
                         icons::CPU,
                         "ELF64 x86_64 OK",
-                        ACCENT_EMERALD,
-                        ACCENT_EMERALD_BG,
+                        crate::theme::palette().accent_emerald,
+                        crate::theme::palette().accent_emerald_bg,
                     );
                 } else {
-                    icon_pill(ui, icons::CPU, "INVALID ELF", ACCENT_RED, ACCENT_RED_BG);
+                    icon_pill(
+                        ui,
+                        icons::CPU,
+                        "INVALID ELF",
+                        crate::theme::palette().accent_red,
+                        crate::theme::palette().accent_red_bg,
+                    );
                 }
                 if insp.sha256_verified {
                     icon_pill(
                         ui,
                         icons::CHECK_CIRCLE,
                         "SHA-256 VERIFIED",
-                        ACCENT_EMERALD,
-                        ACCENT_EMERALD_BG,
+                        crate::theme::palette().accent_emerald,
+                        crate::theme::palette().accent_emerald_bg,
                     );
                 } else {
                     icon_pill(
                         ui,
                         icons::CHECK_CIRCLE,
                         "CUSTOM SHA-256",
-                        ACCENT_AMBER,
-                        ACCENT_AMBER_BG,
+                        crate::theme::palette().accent_amber,
+                        crate::theme::palette().accent_amber_bg,
                     );
                 }
                 icon_pill(
                     ui,
                     icons::SHIELD_CHECK,
                     "Ed25519 VERIFIED POLICY",
-                    ACCENT_INDIGO,
-                    ACCENT_INDIGO_BG,
+                    crate::theme::palette().accent_indigo,
+                    crate::theme::palette().accent_indigo_bg,
                 );
             } else {
-                icon_pill(ui, icons::CPU, "KERNEL MISSING", ACCENT_RED, ACCENT_RED_BG);
+                icon_pill(
+                    ui,
+                    icons::CPU,
+                    "KERNEL MISSING",
+                    crate::theme::palette().accent_red,
+                    crate::theme::palette().accent_red_bg,
+                );
             }
         });
 
@@ -176,7 +187,7 @@ fn render_backend_kernel_card(app: &mut WhpxGuiApp, ui: &mut Ui, entry: &Backend
             RichText::new(format!("Path: {}", entry.configured_path))
                 .size(11.5)
                 .monospace()
-                .color(TEXT_PRIMARY),
+                .color(crate::theme::palette().text_primary),
         );
         if let Some(insp) = &entry.inspection {
             ui.label(
@@ -188,10 +199,14 @@ fn render_backend_kernel_card(app: &mut WhpxGuiApp, ui: &mut Ui, entry: &Backend
                 ))
                 .size(11.0)
                 .monospace()
-                .color(TEXT_MUTED),
+                .color(crate::theme::palette().text_muted),
             );
         } else if let Some(err) = &entry.error {
-            ui.label(RichText::new(err).size(11.5).color(ACCENT_RED));
+            ui.label(
+                RichText::new(err)
+                    .size(11.5)
+                    .color(crate::theme::palette().accent_red),
+            );
         }
     });
 }

@@ -1,79 +1,47 @@
-//! `Images` view: OCI Pull bar, Build Dockerfile dialog trigger, and EROFS image table.
+//! `Images` view: direct OCI Pull bar, quick picks, explicit Registry Search, and EROFS table.
 
-use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, ScrollArea, Stroke, Ui};
+use eframe::egui::{self, CornerRadius, Margin, RichText, ScrollArea, Stroke, Ui};
 
 use crate::app::WhpxGuiApp;
 use crate::icons;
 use crate::model::format_bytes;
-use crate::theme::{
-    card_frame, icon_pill, ACCENT_BLUE, ACCENT_EMERALD, ACCENT_EMERALD_BG, ACCENT_RED,
-    ACCENT_RED_BG, BG_PANEL, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
-};
+use crate::theme::icon_pill;
+use crate::views::images_registry::{render_pull_and_presets_card, render_registry_search_card};
 
-/// Renders the Images view (Pull bar + Build button + EROFS table).
+/// Renders the Images view (Direct Pull + Quick Picks + Registry Search + Local EROFS table).
 pub fn render_images_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
-    card_frame().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!("{} OCI Image Pull", icons::DOWNLOAD_SIMPLE))
-                    .size(13.5)
-                    .strong()
-                    .color(TEXT_PRIMARY),
-            );
-            ui.add(
-                egui::TextEdit::singleline(&mut app.pull_image_input)
-                    .hint_text("alpine:latest, busybox:latest, ghcr.io/...")
-                    .desired_width(280.0),
-            );
-            let pull_btn = egui::Button::new(
-                RichText::new(format!("{} Pull & Build EROFS", icons::DOWNLOAD_SIMPLE))
-                    .size(12.5)
-                    .strong()
-                    .color(Color32::WHITE),
-            )
-            .fill(ACCENT_BLUE)
-            .corner_radius(CornerRadius::same(7));
-            if ui.add(pull_btn).clicked() && !app.pull_image_input.trim().is_empty() {
-                let reference = app.pull_image_input.trim().to_owned();
-                app.trigger_pull_image(reference);
-            }
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui
-                    .button(format!("{} Build Dockerfile...", icons::HAMMER))
-                    .clicked()
-                {
-                    app.build_image_form.open = true;
-                }
-            });
-        });
-    });
-
+    render_pull_and_presets_card(app, ui);
+    ui.add_space(10.0);
+    render_registry_search_card(app, ui);
     ui.add_space(10.0);
 
     egui::Frame::new()
-        .fill(BG_PANEL)
-        .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+        .fill(crate::theme::palette().bg_panel)
+        .stroke(Stroke::new(1.0_f32, crate::theme::palette().border_subtle))
         .corner_radius(CornerRadius::same(10))
         .inner_margin(Margin::same(14))
         .show(ui, |ui| {
+            ui.set_width(ui.available_width());
             ui.set_min_height(ui.available_height());
+            let count_s = app.snapshot.images.len().to_string();
             ui.label(
                 RichText::new(format!(
-                    "{} Local EROFS Images (.cache/images/) — {}",
+                    "{} {}",
                     icons::DISC,
-                    app.snapshot.images.len()
+                    app.i18n.tf("images.local.title", &[("count", &count_s)])
                 ))
                 .size(14.5)
                 .strong()
-                .color(TEXT_PRIMARY),
+                .color(crate::theme::palette().text_primary),
             );
             ui.add_space(8.0);
 
             let images = app.snapshot.images.clone();
             if images.is_empty() {
-                ui.label(RichText::new(app.i18n.t("images.empty")).color(TEXT_MUTED));
+                ui.label(
+                    RichText::new(app.i18n.t("images.empty"))
+                        .color(crate::theme::palette().text_muted),
+                );
                 return;
             }
 
@@ -84,16 +52,19 @@ pub fn render_images_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
                         .striped(true)
                         .spacing([18.0, 10.0])
                         .show(ui, |ui| {
-                            for hdr in [
-                                "Reference",
-                                "EROFS Size",
-                                "Inodes / Blocks",
-                                "SHA-256 Digest",
-                                "Init",
-                                "Actions",
+                            for hdr_key in [
+                                "images.col.reference",
+                                "images.col.size",
+                                "images.col.inodes",
+                                "images.col.digest",
+                                "images.col.init",
+                                "images.col.actions",
                             ] {
                                 ui.label(
-                                    RichText::new(hdr).size(12.0).strong().color(TEXT_SECONDARY),
+                                    RichText::new(app.i18n.t(hdr_key))
+                                        .size(12.0)
+                                        .strong()
+                                        .color(crate::theme::palette().text_secondary),
                                 );
                             }
                             ui.end_row();
@@ -103,7 +74,7 @@ pub fn render_images_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
                                     RichText::new(&img.reference)
                                         .size(12.5)
                                         .strong()
-                                        .color(TEXT_PRIMARY),
+                                        .color(crate::theme::palette().text_primary),
                                 );
                                 ui.label(
                                     RichText::new(format!(
@@ -113,16 +84,16 @@ pub fn render_images_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
                                     ))
                                     .size(12.0)
                                     .monospace()
-                                    .color(TEXT_PRIMARY),
+                                    .color(crate::theme::palette().text_primary),
                                 );
                                 ui.label(
                                     RichText::new(format!(
-                                        "{} inodes / {} blks",
+                                        "{} / {}",
                                         img.inode_count, img.block_count
                                     ))
                                     .size(12.0)
                                     .monospace()
-                                    .color(TEXT_SECONDARY),
+                                    .color(crate::theme::palette().text_secondary),
                                 );
                                 let short_digest: String =
                                     img.erofs_sha256.chars().take(16).collect();
@@ -130,30 +101,46 @@ pub fn render_images_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
                                     RichText::new(format!("sha256:{short_digest}..."))
                                         .size(11.5)
                                         .monospace()
-                                        .color(TEXT_MUTED),
+                                        .color(crate::theme::palette().text_muted),
                                 );
                                 if img.init_injected {
                                     icon_pill(
                                         ui,
                                         icons::CHECK_CIRCLE,
-                                        "init OK",
-                                        ACCENT_EMERALD,
-                                        ACCENT_EMERALD_BG,
+                                        app.i18n.t("images.init_ok"),
+                                        crate::theme::palette().accent_emerald,
+                                        crate::theme::palette().accent_emerald_bg,
                                     );
                                 } else {
-                                    ui.label(RichText::new("-").color(TEXT_MUTED));
+                                    ui.label(
+                                        RichText::new("-")
+                                            .color(crate::theme::palette().text_muted),
+                                    );
                                 }
                                 ui.horizontal(|ui| {
-                                    if ui.small_button(format!("{} Run", icons::PLAY)).clicked() {
+                                    if ui
+                                        .small_button(format!(
+                                            "{} {}",
+                                            icons::PLAY,
+                                            app.i18n.t("images.action.run")
+                                        ))
+                                        .clicked()
+                                    {
                                         app.new_container_form.image = img.reference.clone();
+                                        app.new_container_form.isolate = false;
+                                        app.new_container_form.cmd.clear();
                                         app.new_container_form.open = true;
                                     }
                                     let rmi_btn = egui::Button::new(
-                                        RichText::new(format!("{} rmi", icons::TRASH))
-                                            .size(11.5)
-                                            .color(ACCENT_RED),
+                                        RichText::new(format!(
+                                            "{} {}",
+                                            icons::TRASH,
+                                            app.i18n.t("images.action.remove")
+                                        ))
+                                        .size(11.5)
+                                        .color(crate::theme::palette().accent_red),
                                     )
-                                    .fill(ACCENT_RED_BG);
+                                    .fill(crate::theme::palette().accent_red_bg);
                                     if ui.add(rmi_btn).clicked() {
                                         app.trigger_remove_image(img.reference.clone());
                                     }

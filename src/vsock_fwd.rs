@@ -31,9 +31,10 @@ pub struct OpenVmmVsockForwarder {
     handles: Vec<ForwarderHandle>,
 }
 
-fn connect_vsock_port(
+/// Connects to an OpenVMM hybrid `AF_UNIX` vsock socket and performs `CONNECT <port>\n` -> `OK `.
+pub fn connect_vsock_port(
     base_path: &Path,
-    guest_port: u16,
+    guest_port: u32,
     timeout: Duration,
 ) -> Result<UnixStream, String> {
     let deadline = Instant::now() + timeout;
@@ -45,21 +46,22 @@ fn connect_vsock_port(
                 stream.write_all(req.as_bytes())?;
                 let mut resp = Vec::with_capacity(64);
                 let mut byte = [0u8; 1];
+                let mut eof_early = false;
                 while resp.len() < 128 {
                     match stream.recv_chunk(&mut byte) {
                         Ok(0) => {
-                            if Instant::now() < deadline {
-                                thread::sleep(Duration::from_millis(10));
-                                resp.clear();
-                                break;
-                            }
-                            return Err(format!("vsock handshake EOF for guest port {guest_port}"));
+                            eof_early = true;
+                            break;
                         }
                         Ok(_) => {
                             resp.push(byte[0]);
                             if byte[0] == b'\n' {
                                 break;
                             }
+                        }
+                        Err(RecvError::TimedOut) => {
+                            eof_early = true;
+                            break;
                         }
                         Err(err) => {
                             return Err(format!(
@@ -68,8 +70,14 @@ fn connect_vsock_port(
                         }
                     }
                 }
-                if resp.is_empty() {
-                    continue;
+                if eof_early && resp.is_empty() {
+                    if Instant::now() < deadline {
+                        thread::sleep(Duration::from_millis(20));
+                        continue;
+                    }
+                    return Err(format!(
+                        "vsock handshake EOF/timeout for guest port {guest_port}"
+                    ));
                 }
                 let line = String::from_utf8_lossy(&resp);
                 if line.starts_with("OK ") {
@@ -77,7 +85,7 @@ fn connect_vsock_port(
                     return Ok(stream);
                 }
                 if Instant::now() < deadline {
-                    thread::sleep(Duration::from_millis(10));
+                    thread::sleep(Duration::from_millis(20));
                     continue;
                 }
                 return Err(format!(
@@ -92,7 +100,7 @@ fn connect_vsock_port(
                         base_path.display()
                     ));
                 }
-                thread::sleep(Duration::from_millis(15));
+                thread::sleep(Duration::from_millis(20));
             }
         }
     }
@@ -189,7 +197,7 @@ impl OpenVmmVsockForwarder {
                             thread::spawn(move || {
                                 match connect_vsock_port(
                                     &base_c,
-                                    guest_port,
+                                    u32::from(guest_port),
                                     Duration::from_secs(2),
                                 ) {
                                     Ok(unix) => {

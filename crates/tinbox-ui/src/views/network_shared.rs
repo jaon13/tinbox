@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use eframe::egui::{Align2, Color32, FontId, Painter, Pos2, Rect, Stroke, Ui};
 
 use crate::app::WhpxGuiApp;
-use crate::theme::{ACCENT_EMERALD, TEXT_MUTED};
+
 use crate::views::network_draw::draw_dashed_line;
 use crate::views::network_model::{LinkKind, NetworkFilter, NetworkTopology};
 
@@ -159,11 +159,24 @@ pub fn draw_shared_networks(
                 } else {
                     2.0_f32
                 },
-                ACCENT_EMERALD.linear_multiply(if bar_active { 0.9 } else { 0.14 }),
+                crate::theme::palette()
+                    .accent_emerald
+                    .linear_multiply(if bar_active { 0.9 } else { 0.14 }),
             ),
             7.0,
             5.0,
         );
+        if group.name.starts_with("br0") {
+            painter.text(
+                Pos2::new((min_x + max_x) * 0.5, bar_y + 18.0),
+                Align2::CENTER_CENTER,
+                &group.name,
+                FontId::monospace(10.5),
+                crate::theme::palette()
+                    .accent_emerald
+                    .linear_multiply(if bar_active { 0.95 } else { 0.25 }),
+            );
+        }
         for (blade, rect, slots) in member_slots {
             let is_blade_sel = app.network_view.selected_blade_id.as_deref() == Some(&blade.id);
             let in_focus_net = app
@@ -184,7 +197,9 @@ pub fn draw_shared_networks(
                         } else {
                             1.8_f32
                         },
-                        ACCENT_EMERALD.linear_multiply(if dot_hi { 1.0 } else { 0.14 }),
+                        crate::theme::palette()
+                            .accent_emerald
+                            .linear_multiply(if dot_hi { 1.0 } else { 0.14 }),
                     ),
                 );
                 let (tooltip, target) = if let Some(p) = port_opt {
@@ -200,7 +215,7 @@ pub fn draw_shared_networks(
                 };
                 pending_dots.push(PendingDot {
                     pos: Pos2::new(sx, rect.max.y),
-                    color: ACCENT_EMERALD,
+                    color: crate::theme::palette().accent_emerald,
                     selected: is_dot_sel,
                     highlighted: dot_hi,
                     tooltip,
@@ -226,9 +241,11 @@ pub fn draw_shared_networks(
                 };
                 let label_hi = !has_sel || sel_port.is_some() || in_focus_net;
                 let label_col = if sel_port.is_some() || is_blade_sel {
-                    ACCENT_EMERALD
+                    crate::theme::palette().accent_emerald
                 } else {
-                    TEXT_MUTED.linear_multiply(if label_hi { 0.95 } else { 0.14 })
+                    crate::theme::palette()
+                        .text_muted
+                        .linear_multiply(if label_hi { 0.95 } else { 0.14 })
                 };
                 painter.text(
                     Pos2::new(rect.center().x, bar_y + 18.0),

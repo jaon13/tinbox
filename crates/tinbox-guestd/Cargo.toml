@@ -1,0 +1,40 @@
+[workspace]
+resolver = "2"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+missing_safety_doc = "deny"
+undocumented_unsafe_blocks = "deny"
+not_unsafe_ptr_arg_deref = "deny"
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+let_underscore_must_use = "warn"
+exit = "warn"
+
+[package]
+name = "tinbox-guestd"
+version = "0.1.0"
+edition = "2021"
+description = "Static Linux PID 1 OCI-compatible guest daemon for Tinbox microVMs"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+tinbox-proto = { path = "../tinbox-proto" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = "symbols"
+
+[lints]
+workspace = true

@@ -5,11 +5,7 @@ use tinbox::settings::RemoteHostConfig;
 
 use crate::app::WhpxGuiApp;
 use crate::icons;
-use crate::theme::{
-    card_frame, icon_pill, pill_badge, ACCENT_BLUE, ACCENT_BLUE_BG, ACCENT_EMERALD,
-    ACCENT_EMERALD_BG, ACCENT_RED, ACCENT_RED_BG, BG_ELEVATED, TEXT_MUTED, TEXT_PRIMARY,
-    TEXT_SECONDARY,
-};
+use crate::theme::{card_frame, icon_pill, pill_badge};
 use crate::views::network_model::ActiveNetworkHost;
 
 /// Inline form draft for adding a remote SSH Docker host.
@@ -87,12 +83,12 @@ pub fn render_remote_hosts_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
                 ))
                 .size(14.5)
                 .strong()
-                .color(TEXT_PRIMARY),
+                .color(crate::theme::palette().text_primary),
             );
             ui.label(
                 RichText::new(format!("· {}", app.i18n.t("settings.remote.sub")))
                     .size(12.0)
-                    .color(TEXT_MUTED),
+                    .color(crate::theme::palette().text_muted),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let count_s = app.settings.remote_hosts.len().to_string();
@@ -100,8 +96,8 @@ pub fn render_remote_hosts_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     ui,
                     &app.i18n
                         .tf("settings.remote.hosts_badge", &[("count", &count_s)]),
-                    ACCENT_BLUE,
-                    ACCENT_BLUE_BG,
+                    crate::theme::palette().accent_blue,
+                    crate::theme::palette().accent_blue_bg,
                 );
             });
         });
@@ -111,7 +107,7 @@ pub fn render_remote_hosts_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
             ui.label(
                 RichText::new(app.i18n.t("settings.remote.empty"))
                     .size(11.5)
-                    .color(TEXT_MUTED),
+                    .color(crate::theme::palette().text_muted),
             );
         } else {
             for (idx, host) in app.settings.remote_hosts.iter_mut().enumerate() {
@@ -124,21 +120,21 @@ pub fn render_remote_hosts_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
                         RichText::new(&host.name)
                             .size(12.5)
                             .strong()
-                            .color(TEXT_PRIMARY),
+                            .color(crate::theme::palette().text_primary),
                     );
                     ui.label(
                         RichText::new(&host.ssh_target)
                             .size(11.5)
                             .monospace()
-                            .color(TEXT_SECONDARY),
+                            .color(crate::theme::palette().text_secondary),
                     );
                     if host.read_only {
                         icon_pill(
                             ui,
                             icons::SHIELD_CHECK,
                             app.i18n.t("settings.remote.readonly"),
-                            ACCENT_EMERALD,
-                            ACCENT_EMERALD_BG,
+                            crate::theme::palette().accent_emerald,
+                            crate::theme::palette().accent_emerald_bg,
                         );
                     }
                     if let Some(entry) = &cache {
@@ -146,18 +142,23 @@ pub fn render_remote_hosts_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
                             pill_badge(
                                 ui,
                                 app.i18n.t("settings.remote.connecting"),
-                                TEXT_MUTED,
-                                BG_ELEVATED,
+                                crate::theme::palette().text_muted,
+                                crate::theme::palette().bg_elevated,
                             );
                         } else if let Some(summary) = &entry.probe_summary {
-                            pill_badge(ui, summary, ACCENT_EMERALD, ACCENT_EMERALD_BG);
+                            pill_badge(
+                                ui,
+                                summary,
+                                crate::theme::palette().accent_emerald,
+                                crate::theme::palette().accent_emerald_bg,
+                            );
                         } else if let Some(err) = &entry.error {
                             ui.scope(|ui| {
                                 pill_badge(
                                     ui,
                                     app.i18n.t("settings.remote.error"),
-                                    ACCENT_RED,
-                                    ACCENT_RED_BG,
+                                    crate::theme::palette().accent_red,
+                                    crate::theme::palette().accent_red_bg,
                                 );
                             })
                             .response
@@ -180,7 +181,10 @@ pub fn render_remote_hosts_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
                         open_net_cfg = Some(host.clone());
                     }
                     if ui
-                        .small_button(RichText::new(app.i18n.t("common.delete")).color(ACCENT_RED))
+                        .small_button(
+                            RichText::new(app.i18n.t("common.delete"))
+                                .color(crate::theme::palette().accent_red),
+                        )
                         .clicked()
                     {
                         delete_idx = Some(idx);
@@ -197,7 +201,7 @@ pub fn render_remote_hosts_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
             RichText::new(app.i18n.t("settings.remote.add_heading"))
                 .size(12.0)
                 .strong()
-                .color(TEXT_SECONDARY),
+                .color(crate::theme::palette().text_secondary),
         );
         ui.add_space(4.0);
 
@@ -209,7 +213,7 @@ pub fn render_remote_hosts_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
                 ui.label(
                     RichText::new(app.i18n.t("settings.remote.name"))
                         .size(11.5)
-                        .color(TEXT_MUTED),
+                        .color(crate::theme::palette().text_muted),
                 );
                 ui.add_sized(
                     [190.0, 24.0],
@@ -219,7 +223,7 @@ pub fn render_remote_hosts_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
                 ui.label(
                     RichText::new(app.i18n.t("settings.remote.target"))
                         .size(11.5)
-                        .color(TEXT_MUTED),
+                        .color(crate::theme::palette().text_muted),
                 );
                 ui.add_sized(
                     [230.0, 24.0],
@@ -231,7 +235,7 @@ pub fn render_remote_hosts_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
                 ui.label(
                     RichText::new(app.i18n.t("settings.remote.port"))
                         .size(11.5)
-                        .color(TEXT_MUTED),
+                        .color(crate::theme::palette().text_muted),
                 );
                 ui.add_sized(
                     [190.0, 24.0],
@@ -241,7 +245,7 @@ pub fn render_remote_hosts_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
                 ui.label(
                     RichText::new(app.i18n.t("settings.remote.socket"))
                         .size(11.5)
-                        .color(TEXT_MUTED),
+                        .color(crate::theme::palette().text_muted),
                 );
                 ui.add_sized(
                     [230.0, 24.0],
@@ -253,7 +257,7 @@ pub fn render_remote_hosts_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
                 ui.label(
                     RichText::new(app.i18n.t("settings.remote.key"))
                         .size(11.5)
-                        .color(TEXT_MUTED),
+                        .color(crate::theme::palette().text_muted),
                 );
                 ui.add_sized(
                     [190.0, 24.0],
@@ -296,7 +300,11 @@ pub fn render_remote_hosts_card(app: &mut WhpxGuiApp, ui: &mut Ui) {
 
         if let Some(err) = &app.remote_host_draft.error {
             ui.add_space(4.0);
-            ui.label(RichText::new(err).size(11.5).color(ACCENT_RED));
+            ui.label(
+                RichText::new(err)
+                    .size(11.5)
+                    .color(crate::theme::palette().accent_red),
+            );
         }
     });
 

@@ -1,0 +1,19 @@
+[package]
+name = "tinbox-proto"
+version = "0.3.0"
+edition = "2021"
+description = "Cross-platform host/guest RPC, exec, and proxy wire protocol for Tinbox"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/jaon13/tinbox"
+homepage = "https://jaon13.github.io/tinbox/"
+readme = "../../README.md"
+keywords = ["container", "microvm", "protocol", "rpc", "tinbox"]
+categories = ["virtualization", "network-programming"]
+include = ["src/**", "Cargo.toml"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

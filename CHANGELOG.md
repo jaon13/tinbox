@@ -5,29 +5,56 @@ All notable changes to `tinbox` and `tinbox-ui` are documented in this file.
 ## [0.3.0] - 2026-12-29
 
 ### Added
+- **Persistent Shared OpenVMM VM Default & `tinbox-guestd` (`src/shared_vm/`, `crates/tinbox-proto/`)**:
+  - New default execution mode runs containers inside a single persistent OpenVMM Linux VM (`vmlinux-openvmm-v2.elf`) over a hybrid `AF_UNIX` vsock control channel (`\\.\pipe\tinbox_shared_vm`), with Linux `br0/veth` bridge networking, dynamic `-p` host port forwarding (`DynamicPortManager`), and automatic idle shutdown.
+  - Added `tinbox vm <status|start|stop|restart> [--json]` and `--isolate` flag on `tinbox run` to preserve per-container microVM sandboxing (`WHPX` / `OpenVMM`) when desired.
+  - Idle release benchmarks exceed WSL2 (`6.18.58.1`): `br0/veth` **12,883.2 / 10,796.9 MiB/s** (64 MiB), **11,851.0 / 10,029.6 MiB/s** (256 MiB), **0.040 ms** P50 RTT, Host dynamic `-p` **379.2 / 343.3 MiB/s**, and **139.34 MB** total host RAM for 5 running containers.
+  - Protected `tinbox __vm-daemon` cold starts against concurrent races with Win32 Named Mutex `SingleInstanceGuard` (`Local\TinboxSharedVmDaemonSingleInstance`).
+- **OCI Registry Search, Auto-Pull, Tag Listing & Local Auth (`src/oci/`)**:
+  - Added `--pull missing|always|never` across `tinbox run`, `compose up`, and `build FROM`.
+  - Added `tinbox search [--registry docker.io|quay.io] [--limit N] [--json] <query>`, OCI Distribution v2 tag listing (client-side sort/limit fix so `latest` is preserved), `tinbox login`, and `tinbox logout`.
+  - Local-only credentials stored in `~/.tinbox/auth.json` (`TINBOX_AUTH_FILE` override) with read-only `~/.docker/config.json` fallback and redacted `Debug` output on `RegistryCredential`.
+  - Upgraded the **Images** tab in `tinbox-ui` with 8 Quick Picks presets, explicit on-demand search, tag selector, and neutral color monogram registry badges (`D`, `G`, `Q`, `R` — zero trademarked logos).
+- **Standard MCP stdio Server (`src/mcp/`) & Official Agent Skill (`skills/tinbox/SKILL.md`)**:
+  - Pure-Rust, zero-extra-dependency newline-delimited JSON-RPC 2.0 server (`tinbox mcp`) supporting MCP `2025-03-26` and `2024-11-05`.
+  - Exposes **14 tools** (with `readOnlyHint`/`destructiveHint`/`idempotentHint`/`openWorldHint` annotations), **4 read-only resources** (`tinbox://status`, `tinbox://containers`, `tinbox://images`, `tinbox://stacks`), and **4 workflow prompts** (`prompts/list`, `prompts/get`: `debug-container`, `deploy-compose`, `vm-health-check`, `choose-isolation-mode`), plus `tinbox mcp --print-config` for Antigravity, Cursor, Claude Desktop, Claude Code, VS Code, Windsurf, and Codex.
+  - Added bundled companion Agent Skill ([skills/tinbox/SKILL.md](skills/tinbox/SKILL.md)) documenting Shared VM vs `--isolate` selection, non-destructive debugging order, and safety guardrails.
+  - Tolerates leading UTF-8 BOM from PowerShell stdio pipelines.
+- **`crates.io` Packaging Readiness**:
+  - Aligned `tinbox-proto` to `0.3.0` with full crates.io metadata (`repository`, `homepage`, `readme`, `keywords`, `categories`, `include`).
+  - Added `homepage` metadata across all 3 crates, bundled `skills/tinbox/SKILL.md` in `tinbox`, and added missing `build.rs` to `crates/tinbox-ui/Cargo.toml` `include` so `cargo install tinbox-ui` generates its locale table cleanly.
+- **Desktop GUI Live Themes, 4-Tab Settings & Source Transparency (`crates/tinbox-ui/`)**:
+  - Added live **Dark / Light / System** theme switching (`theme_palette.rs`, `TinboxSettings.theme`, `--theme` CLI flag) and fixed the Light-mode black panel seam (`clear_color`, `.resizable(false)`, duplicate `Frame::stroke` removal).
+  - Reorganized **Settings** into **4 tabs** (`General`, `Engine`, `Registry`, `Advanced`) with a pinned all-tabs search bar, collapsible technical details, and a **Security & Source Transparency** card linking directly to `src/oci/auth.rs` on GitHub.
+  - Added Win32 Named Mutex `SingleInstanceGuard` (`Local\TinboxDesktopGuiSingleInstance`) to prevent duplicate `tinbox-ui.exe` instances, and fixed tray **Quit Tinbox** when the window is hidden (`EnumWindows` PID+title match, `SW_SHOWNOACTIVATE` + `WM_CLOSE`, immediate `NIM_DELETE`).
 - **System Tray & Windows Auto-Start (`tinbox-ui`)**:
   - Native Win32 system tray icon and popup menu (`Open Tinbox`, live container/API status line, `Stop All Containers`, `Quit Tinbox`) with hover tooltip on a dedicated message thread (`crates/tinbox-ui/src/tray.rs`, `crates/tinbox-ui/src/tray_ffi.rs`).
   - Per-user Windows startup integration via pure `advapi32` FFI writing `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Tinbox` (`crates/tinbox-ui/src/autostart.rs`) plus `--minimized` launch support (`crates/tinbox-ui/src/main.rs`).
-  - Persistent shared settings at `.cache/settings.json` (`src/settings.rs`) and a new **Settings** view (`crates/tinbox-ui/src/views/settings.rs`) managing tray behavior, auto-start, restart watchdog, and Named Pipe API toggles.
+  - Persistent shared settings at `.cache/settings.json` (`src/settings.rs`).
 - **Multi-Language Desktop UI & Dynamic CJK/Latin Fonts (`tinbox-ui`)**:
-  - Added built-in **English (`en`)**, **Korean (`ko`)**, **Spanish (`es`)**, **Simplified Chinese (`zh-CN`)**, and **Japanese (`ja`)** translations under `crates/tinbox-ui/assets/locales/*.json` with compile-time auto-discovery (`crates/tinbox-ui/build.rs`), automatic OS language detection (`GetUserDefaultUILanguage`), and automatic English fallback (`crates/tinbox-ui/src/i18n.rs`).
+  - Added built-in **English (`en`)**, **Korean (`ko`)**, **Spanish (`es`)**, **Simplified Chinese (`zh-CN`)**, and **Japanese (`ja`)** translations under `crates/tinbox-ui/assets/locales/*.json` with compile-time auto-discovery (`crates/tinbox-ui/build.rs`), automatic OS language detection (`GetUserDefaultUILanguage`), and English fallback (`crates/tinbox-ui/src/i18n.rs`).
   - Dynamic Windows system font loading (`segoeui.ttf`, `malgun.ttf`, `YuGothM.ttc`, `msyh.ttc`) switched live without restarting or inflating binary size, plus `--lang <code>` CLI override.
 - **No-Console Windows GUI Launch (`tinbox-ui`, `tinbox`)**:
   - Linked `tinbox-ui.exe` with `windows_subsystem = "windows"` and applied `CREATE_NO_WINDOW` when spawning `tinbox.exe` and `openvmm.exe` from the GUI.
-- **Optional Network Performance Tuning (`src/settings.rs`, `src/vsock_fwd.rs`, `src/virtio/net.rs`, `src/virtio/vsock.rs`)**:
-  - Added `NetTuningConfig` (persisted in `.cache/settings.json`, overridable via `TINBOX_NET_*` env vars) and a **Network Performance** card in **Settings** covering OpenVMM direct `virtio-vsock` port forwards + 128 KiB mesh relay, WHPX `VirtioNet` fast-path (batch TX poll, 512 KiB TCP buffers, direct copy, throttled stats), WHPX `VirtioNet` jumbo MTU (9000) + `GUEST_CSUM` offload, WHPX `VirtioVsock` fast-path (1 MiB buffer, 64 KiB scratch), and OpenVMM NIC mode (`consomme`, `kernel-vmnic`, `dio`).
+- **Optional Network Performance Tuning (`src/settings.rs`, `src/vsock_fwd.rs`, `src/virtio/net/`, `src/virtio/vsock/`)**:
+  - Added `NetTuningConfig` (persisted in `.cache/settings.json`, overridable via `TINBOX_NET_*` env vars) and a **Network Performance** card in **Settings**.
   - Defaults tuned by live release A/B benchmarks: `virtio_vsock_fast_path = true` (P95 RTT `-18.8%`: `1.529 -> 1.241 ms`, peak `154.9 MiB/s`), `openvmm_vsock_fwd = false` (`consomme` wins peak `560.1 vs 407.1 MiB/s` and RTT `0.189 vs 0.280 ms`), `virtio_net_jumbo_mtu = false` (experimental), `openvmm_net_mode = consomme`.
 - **Network Port Topology View (`tinbox-ui`)**:
-  - Upgraded **Network** tab (`crates/tinbox-ui/src/views/network.rs`, `network_model.rs`, `network_remote.rs`, `network_canvas.rs`, `network_draw.rs`) with a 4-layer `egui::Painter` canvas (`bg -> lines -> blades -> container-edge dots -> pop-tip`): container-edge dots only (zero line/socket-side dots), hover pop-tips, port numbers drawn strictly below connection lines, visibly preserved dimmed container outlines, and support for both directed `depends_on`/Compose Mesh links and shared Docker bridge networks.
+  - Upgraded **Network** tab (`crates/tinbox-ui/src/views/network*.rs`) with a 4-layer `egui::Painter` canvas (`bg -> lines -> blades -> container-edge dots -> pop-tip`): container-edge dots only, hover pop-tips, port numbers drawn below connection lines, dimmed container outlines, and support for directed Compose links and shared Docker bridge networks.
 - **Read-Only Remote SSH Docker Hosts (`src/remote_docker.rs`, `tinbox-ui`)**:
   - Generic Settings-configured SSH host registry in `.cache/settings.json` (`remote_hosts`, strict validation against option/shell injection, `CREATE_NO_WINDOW` on Windows, zero hardcoded hosts).
-  - Single-shot read-only `ssh` + `docker inspect` collector powering the **Network** tab host selector (`Local`, configured SSH hosts, `+ SSH`, `새로고침`) and the 4th **Settings** card (`crates/tinbox-ui/src/views/settings_remote.rs`) with `Test`, `Network`, and `Delete` actions.
+  - Single-shot read-only `ssh` + `docker inspect` collector powering the **Network** tab host selector and remote host Settings card (`Test`, `Network`, `Delete`).
 - **Container Restart Policies & Watchdog**:
   - `--restart <policy>` support on `tinbox run` (`no`, `always`, `unless-stopped`, `on-failure[:max]`) with exponential backoff (`1s -> 2s -> 4s -> 8s -> 16s -> 30s` cap) and background watchdog (`src/restart.rs`).
-  - New lifecycle commands `tinbox start <id|name>`, `tinbox restart [-t <sec>] [--json] <id|name>`, and foreground engine daemon `tinbox daemon [--no-api] [--no-restart] [--docker-compat] [--pipe <name>] [--once-ms <ms>]` (`src/daemon.rs`, `src/main.rs`).
+  - Lifecycle commands `tinbox start`, `tinbox restart`, and foreground engine daemon `tinbox daemon [--no-api] [--no-restart] [--docker-compat] [--pipe <name>] [--once-ms <ms>]`.
 - **Docker-Compatible Named Pipe API (`v1.45`)**:
-  - Pure Win32 Named Pipe HTTP/1.1 server secured with a current-user SDDL ACL (`D:(A;;GA;;;<USER_SID>)`) on default pipe `\\.\pipe\tinbox_engine` and optional Docker Desktop compatibility pipe `\\.\pipe\docker_engine` (`src/win_pipe.rs`, `src/docker_api.rs`).
-  - Engine API handlers (`src/docker_api_handlers.rs`, reporting `Server: Tinbox/0.3.0`) covering `/_ping`, `/version`, `/info`, container create/list/inspect/start/stop/restart/delete/logs, and image list/create.
+  - Pure Win32 Named Pipe HTTP/1.1 server secured with a current-user SDDL ACL (`D:(A;;GA;;;<USER_SID>)`) on `\\.\pipe\tinbox_engine` and optional `\\.\pipe\docker_engine`.
+  - Engine API handlers (`src/docker_api_handlers/`, reporting `Server: Tinbox/0.3.0`) covering `/_ping`, `/version`, `/info`, container create/list/inspect/start/stop/restart/delete/logs, and image list/create.
+- **Documentation & GitHub Pages (`docs/`, `site/`, `.github/workflows/pages.yml`)**:
+  - Added focused guides ([docs/SHARED_VM.md](docs/SHARED_VM.md), [docs/MCP.md](docs/MCP.md), [docs/REGISTRY_SECURITY.md](docs/REGISTRY_SECURITY.md)), refreshed Dark/Light English GUI screenshots, and built a zero-dependency static GitHub Pages site (`site/`) with `EN / KO` and `Dark / Light` toggles.
+
+### Changed
+- **Full Repository Modularization**: Split all 24 production Rust files exceeding 450 lines into cohesive directory modules (`src/cli/`, `src/build/`, `src/container/`, `src/compose/`, `src/docker_api_handlers/`, `src/oci/erofs_writer/`, `src/oci/pull/`, `src/kernel/`, `src/volume/`, `src/virtio/`, `src/vmm/`, `src/whpx/`, `crates/tinbox-ui/src/`). Result: **0 files > 450 production lines** across 233 `.rs` files, `cargo fmt` clean, `clippy -D warnings` clean, `cargo deny check` passing, and **183/183 workspace tests passing**.
 
 ## [v0.2.0] - 2026-12-29
 
@@ -35,15 +62,15 @@ All notable changes to `tinbox` and `tinbox-ui` are documented in this file.
 - **Zero-override official Docker image support** on writable `OverlayFS`:
   - Preserves image `/run` directories (e.g. `/run/postgresql` owned by `70:70`) by removing the blank `tmpfs` mount over `/run` in guest init (`artifacts/whpx_ctr_init.c`).
   - Automatic empty named-volume ownership synchronization from the mounted image directory owner or container `USER`.
-  - `tinbox volume create <name> [--size <MiB>] [--chown <uid[:gid]>]` support in pure-Rust `mkfs_ext2_with_owner` (`src/volume.rs`, `src/main.rs`).
-- **NUL-delimited `encode_cmd_txt`** (`src/oci/erofs_writer.rs`) shared across CLI pull, Dockerfile build, and GUI pull (`crates/tinbox-ui/src/ops_actions.rs`) so multi-line shell entrypoints stay intact.
+  - `tinbox volume create <name> [--size <MiB>] [--chown <uid[:gid]>]` support in pure-Rust `mkfs_ext2_with_owner` (`src/volume/`, `src/cli/compose_vol.rs`).
+- **NUL-delimited `encode_cmd_txt`** (`src/oci/erofs_writer/`) shared across CLI pull, Dockerfile build, and GUI pull (`crates/tinbox-ui/src/ops_actions.rs`) so multi-line shell entrypoints stay intact.
 - **Verified zero-override live compatibility** (OpenVMM 2 vCPU): `caddy:2-alpine` (`1.15 s` HTTP 200), `ghcr.io/kellnr/kellnr:5` (`update-ca-certificates` + `/api/v1/health` `2.45 s`), and `postgres:18-alpine` (official `docker-entrypoint.sh`, `initdb`+SQL `3.46 s`, persistence restart `1.71 s`).
 
 ## [v0.1.1] - 2026-12-29
 
 ### Fixed
-- **Portable & WinGet engine root resolution** (`src/oci/store.rs`, `crates/tinbox-ui/src/ops.rs`): canonicalizes `current_exe()` (stripping Windows `\\?\` verbatim prefixes) so WinGet portable symlinks and invocations from unrelated working directories (even other Rust repos containing `Cargo.toml`) locate the installed `artifacts/` and sibling `tinbox.exe`.
-- **HTTPS kernel fetch TLS connector** (`src/kernel.rs`): configures `native-tls` on `ureq::AgentBuilder` so `tinbox kernel fetch` downloads and verifies Ed25519-signed kernels from GitHub Releases over HTTPS.
+- **Portable & WinGet engine root resolution** (`src/oci/store.rs`, `crates/tinbox-ui/src/ops.rs`): canonicalizes `current_exe()` (stripping Windows `\\?\` verbatim prefixes) so WinGet portable symlinks and invocations from unrelated working directories locate the installed `artifacts/` and sibling `tinbox.exe`.
+- **HTTPS kernel fetch TLS connector** (`src/kernel/`): configures `native-tls` on `ureq::AgentBuilder` so `tinbox kernel fetch` downloads and verifies Ed25519-signed kernels from GitHub Releases over HTTPS.
 
 ### Added
 - **SignPath Foundation code signing policy** in [README.md](README.md#code-signing-policy) and release notes.
@@ -56,13 +83,7 @@ All notable changes to `tinbox` and `tinbox-ui` are documented in this file.
   - `--backend whpx`: direct-boot WHPX engine with `virtio-blk`, `virtio-fs`, `virtio-vsock`, `virtio-net` (`smoltcp`), and pure-Rust `ext2` named block volumes.
   - `--backend openvmm`: Microsoft `OpenVMM v0.6.0` (MIT) SMP backend with ACPI/PCI, VMBus `--disk`, `consomme` NAT, `ttrpc` `SaveVM`/`RestoreVM` snapshots, and 3-step graceful shutdown.
 - **High-throughput OCI v2 → pure-Rust `EROFS` pipeline**: parallel layer decompression using `flate2` (`zlib-rs` SIMD) and overlapped SHA-256 verification.
-- **Docker-compatible CLI**: `pull`, `images`, `rmi`, `build` (multi-stage `Dockerfile` + build cache), `run` (`-it`, `-d`, `--name`, `-e`, `-w`, `-u`, `-v`, `-p`, `--net`, `--rm`), `exec`, `ps`, `logs`, `stop`, `rm`, `inspect`, `stats`, `volume`, `compose` (private mesh + DNS), `snapshot`, and `kernel`.
-- **Two native UIs**:
-  - `tinbox tui`: Lazydocker-style terminal dashboard (`ratatui 0.29` + `crossterm`).
-  - `tinbox-ui`: OrbStack-style Windows desktop app (`egui`/`eframe 0.31`, Phosphor Icons Regular MIT).
+- **Docker-compatible CLI**: `pull`, `images`, `rmi`, `build` (multi-stage `Dockerfile` + build cache), `run`, `exec`, `ps`, `logs`, `stop`, `rm`, `inspect`, `stats`, `volume`, `compose`, `snapshot`, and `kernel`.
+- **Two native UIs**: `tinbox tui` (`ratatui 0.29` + `crossterm`) and `tinbox-ui` (`egui`/`eframe 0.31`, Phosphor Icons Regular MIT).
 - **External `GPL-2.0-only` kernel boundary**: `tinbox kernel status|set|fetch` with pure-Rust RFC 8032 Ed25519 signature + SHA-256 verification.
-- **Release & packaging automation**:
-  - GitHub Actions CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) and Release workflow ([.github/workflows/release.yml](.github/workflows/release.yml))
-  - Portable Windows release packager ([scripts/build-release.ps1](scripts/build-release.ps1)) and runtime setup helper ([scripts/setup-runtime.ps1](scripts/setup-runtime.ps1))
-  - External kernel release packager & signer ([scripts/kernel-release/build_kernel_release.ps1](scripts/kernel-release/build_kernel_release.ps1), [scripts/kernel-release/sign_release.py](scripts/kernel-release/sign_release.py))
-  - WinGet portable manifest drafts ([packaging/winget/jaon13.tinbox/](packaging/winget/jaon13.tinbox/jaon13.tinbox.yaml))
+- **Release & packaging automation**: CI/release workflows, `scripts/build_release.py`, `scripts/setup-runtime.ps1`, kernel release signer, and WinGet manifest drafts.

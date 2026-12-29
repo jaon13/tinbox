@@ -8,7 +8,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$ManifestUrl = "https://github.com/jaon13/tinbox-kernels/releases/download/kernels-v6.12.123-r1/kernels-manifest.json",
+    [string]$ManifestUrl = "https://github.com/jaon13/tinbox-kernels/releases/download/kernels-v6.12.123-r2/kernels-manifest.json",
     [string]$PubKey = "",
     [string[]]$Profiles = @("whpx", "openvmm"),
     [switch]$CheckOnly

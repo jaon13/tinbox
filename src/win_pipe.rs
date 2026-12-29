@@ -60,6 +60,7 @@ extern "system" {
     fn DisconnectNamedPipe(pipe: Raw) -> i32;
     fn CloseHandle(h: Raw) -> i32;
     fn WaitNamedPipeW(name: *const u16, timeout: u32) -> i32;
+    fn CreateMutexW(attrs: *const c_void, initial_owner: i32, name: *const u16) -> Raw;
     fn GetLastError() -> u32;
 }
 
@@ -366,6 +367,41 @@ pub fn connect_client(pipe_path: &str, timeout_ms: u32) -> Result<PipeStream, St
     }
 }
 
+/// Process-lifetime named Win32 mutex preventing duplicate daemon or GUI instances.
+pub struct SingleInstanceGuard {
+    handle: Raw,
+}
+
+impl SingleInstanceGuard {
+    /// Attempts to claim the named mutex; returns `None` if another instance already owns it.
+    #[must_use]
+    pub fn try_acquire(name: &str) -> Option<Self> {
+        const ERROR_ALREADY_EXISTS: u32 = 183;
+        let name_w = wide_null(name);
+        // SAFETY: `name_w` is NUL-terminated UTF-16; null security attrs use default ACL.
+        let handle = unsafe { CreateMutexW(ptr::null(), 0, name_w.as_ptr()) };
+        if handle.is_null() {
+            return None;
+        }
+        if last_err() == ERROR_ALREADY_EXISTS {
+            // SAFETY: Releases the duplicate mutex handle opened by `CreateMutexW`.
+            let _ = unsafe { CloseHandle(handle) };
+            return None;
+        }
+        Some(Self { handle })
+    }
+}
+
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            // SAFETY: Releases the mutex handle acquired in `try_acquire`.
+            let _ = unsafe { CloseHandle(self.handle) };
+            self.handle = ptr::null_mut();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -406,5 +442,17 @@ mod tests {
         c.read_to_end(&mut reply).unwrap();
         assert_eq!(reply, b"tinbox-pipe-ping");
         srv.join().unwrap();
+    }
+
+    #[test]
+    fn single_instance_guard_blocks_duplicate_acquire_until_dropped() {
+        let name = format!("Local\\TinboxWinPipeGuardTest_{}", std::process::id());
+        let first = SingleInstanceGuard::try_acquire(&name);
+        assert!(first.is_some());
+        let second = SingleInstanceGuard::try_acquire(&name);
+        assert!(second.is_none());
+        drop(first);
+        let third = SingleInstanceGuard::try_acquire(&name);
+        assert!(third.is_some());
     }
 }
