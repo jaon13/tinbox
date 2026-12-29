@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Packages tinbox and tinbox-ui release binaries into a portable Windows ZIP with SHA256SUMS.
+"""Packages tinbox and tinbox-ui release binaries into a portable Windows ZIP,
+an optional Inno Setup 6 installer (`--installer`), and SHA256SUMS.
 
 Pure Python 3 stdlib only. Strictly forbids bundling GPL-2.0-only vmlinux ELF kernels,
 private signing keys (*.priv), or external openvmm.exe binaries in the archive.
@@ -25,6 +26,11 @@ DOC_FILES = (
 
 FORBIDDEN_SUFFIXES = (".elf", ".priv")
 FORBIDDEN_NAMES = ("openvmm.exe",)
+OPTIONAL_ISL_LANGUAGES = (
+    ("HasKorean", "Korean.isl"),
+    ("HasJapanese", "Japanese.isl"),
+    ("HasSpanish", "Spanish.isl"),
+)
 
 
 def sha256_file(path: Path) -> str:
@@ -44,7 +50,72 @@ def ensure_clean_stage(stage_dir: Path) -> None:
             raise RuntimeError(f"Refusing to package forbidden file: {item}")
 
 
-def build_package(repo_root: Path, version: str, out_dir: Path, skip_build: bool) -> None:
+def find_iscc(override: str) -> Path:
+    candidates: list[Path] = []
+    if override:
+        candidates.append(Path(override))
+    on_path = shutil.which("iscc")
+    if on_path:
+        candidates.append(Path(on_path))
+    candidates.extend(
+        [
+            Path(r"C:\Program Files (x86)\Inno Setup 6\ISCC.exe"),
+            Path(r"C:\Program Files\Inno Setup 6\ISCC.exe"),
+        ]
+    )
+    for cand in candidates:
+        if cand.is_file():
+            return cand.resolve()
+    raise FileNotFoundError(
+        "Inno Setup 6 compiler (ISCC.exe) not found. Install via `choco install innosetup` or pass --iscc <path>."
+    )
+
+
+def build_installer(
+    repo_root: Path,
+    version: str,
+    stage_dir: Path,
+    out_dir: Path,
+    iscc_override: str,
+) -> Path:
+    iss_path = repo_root / "packaging" / "inno" / "tinbox.iss"
+    if not iss_path.is_file():
+        raise FileNotFoundError(f"Inno Setup script missing: {iss_path}")
+
+    iscc = find_iscc(iscc_override)
+    langs_dir = iscc.parent / "Languages"
+    app_version = version.lstrip("v") or version
+    installer_path = out_dir / f"tinbox-{version}-x86_64-pc-windows-msvc-setup.exe"
+    if installer_path.exists():
+        installer_path.unlink()
+
+    cmd = [
+        str(iscc),
+        f"/DMyAppTag={version}",
+        f"/DMyAppVersion={app_version}",
+        f"/DStageDir={stage_dir}",
+        f"/DOutDir={out_dir}",
+    ]
+    for define_name, isl_file in OPTIONAL_ISL_LANGUAGES:
+        if (langs_dir / isl_file).is_file():
+            cmd.append(f"/D{define_name}=1")
+    cmd.append(str(iss_path))
+
+    print(f"=== Building Windows Installer with {iscc} ===")
+    subprocess.run(cmd, cwd=repo_root, check=True)
+    if not installer_path.is_file():
+        raise RuntimeError(f"Expected installer not produced: {installer_path}")
+    return installer_path
+
+
+def build_package(
+    repo_root: Path,
+    version: str,
+    out_dir: Path,
+    skip_build: bool,
+    make_installer: bool,
+    iscc_override: str,
+) -> None:
     if not skip_build:
         subprocess.run(
             ["cargo", "build", "--release", "--workspace"],
@@ -91,34 +162,45 @@ def build_package(repo_root: Path, version: str, out_dir: Path, skip_build: bool
                 arcname = item.relative_to(stage_dir).as_posix()
                 zf.write(item, arcname=arcname)
 
-    checksums = [
-        (sha256_file(zip_path), zip_path.name),
-        (sha256_file(repo_root / "target" / "release" / "tinbox.exe"), "tinbox.exe"),
-        (sha256_file(repo_root / "target" / "release" / "tinbox-ui.exe"), "tinbox-ui.exe"),
-        (sha256_file(repo_root / "artifacts" / "whpx-ctr-init"), "artifacts/whpx-ctr-init"),
-        (sha256_file(repo_root / "artifacts" / "tinbox-guestd"), "artifacts/tinbox-guestd"),
-    ]
+    checksums = [(sha256_file(zip_path), zip_path.name)]
+    installer_path: Path | None = None
+    if make_installer:
+        installer_path = build_installer(repo_root, version, stage_dir, out_dir, iscc_override)
+        checksums.append((sha256_file(installer_path), installer_path.name))
+
+    checksums.extend(
+        [
+            (sha256_file(repo_root / "target" / "release" / "tinbox.exe"), "tinbox.exe"),
+            (sha256_file(repo_root / "target" / "release" / "tinbox-ui.exe"), "tinbox-ui.exe"),
+            (sha256_file(repo_root / "artifacts" / "whpx-ctr-init"), "artifacts/whpx-ctr-init"),
+            (sha256_file(repo_root / "artifacts" / "tinbox-guestd"), "artifacts/tinbox-guestd"),
+        ]
+    )
     sums_path = out_dir / "SHA256SUMS"
     sums_content = "\n".join(f"{digest}  {name}" for digest, name in checksums) + "\n"
     sums_path.write_bytes(sums_content.encode("utf-8"))
 
     print("\n=== Tinbox Release Package Ready ===")
     print(f"  ZIP:         {zip_path} ({zip_path.stat().st_size} bytes)")
+    if installer_path is not None:
+        print(f"  INSTALLER:   {installer_path} ({installer_path.stat().st_size} bytes)")
     for digest, name in checksums:
         print(f"  SHA256 ({name}): {digest}")
     print(f"  SHA256SUMS:  {sums_path}")
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Package tinbox Windows portable release ZIP.")
+    parser = argparse.ArgumentParser(description="Package tinbox Windows portable release ZIP & optional installer.")
     parser.add_argument("--version", default="v0.3.0", help="Release tag/version (e.g. v0.3.0)")
     parser.add_argument("--skip-build", action="store_true", help="Skip cargo build --release --workspace")
+    parser.add_argument("--installer", action="store_true", help="Also build Inno Setup 6 setup.exe installer")
+    parser.add_argument("--iscc", default="", help="Optional explicit path to ISCC.exe")
     parser.add_argument("--out-dir", default="", help="Output directory (defaults to <repo>/dist)")
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
     out_dir = Path(args.out_dir).resolve() if args.out_dir else repo_root / "dist"
-    build_package(repo_root, args.version, out_dir, args.skip_build)
+    build_package(repo_root, args.version, out_dir, args.skip_build, args.installer, args.iscc)
     return 0
 
 

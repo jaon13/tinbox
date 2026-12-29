@@ -103,7 +103,9 @@ Additional isolated microVM & build highlights:
   - `artifacts/whpx-ctr-init` (isolated guest init binary, static musl)
 - Optional: `bin/openvmm.exe` (Microsoft OpenVMM `v0.6.0`, MIT)
 
-### Install (`crates.io`) or Build from Source
+### Install (`GitHub Releases` Installer / `crates.io`) or Build from Source
+
+- **Windows Setup Installer (no UAC required)**: download `tinbox-v0.3.0-x86_64-pc-windows-msvc-setup.exe` (or the portable `.zip`) from [GitHub Releases](https://github.com/jaon13/tinbox/releases).
 
 ```powershell
 # Once v0.3.0 is published on crates.io:

@@ -57,7 +57,7 @@ Detailed schema and key rotation steps: [scripts/kernel-release/HOSTING_GUIDE.md
 2. `.github/workflows/release.yml` automatically:
    - Builds static `musl` guest binaries (`whpx-ctr-init` and `tinbox-guestd`) on `ubuntu-24.04`
    - Runs `cargo fmt --all --check`, `clippy -D warnings`, `cargo test --workspace`, and `cargo build --release --workspace` on `windows-latest`
-   - Runs `python scripts/build_release.py` to generate `dist/tinbox-v0.3.0-x86_64-pc-windows-msvc.zip` + `dist/SHA256SUMS` (including `tinbox-guestd`, `whpx-ctr-init`, and `skills/tinbox/SKILL.md`, strictly excluding `*.elf`, `*.priv`, and `openvmm.exe`)
+   - Ensures Inno Setup 6 is installed and runs `python scripts/build_release.py --version <tag> --skip-build --installer` to generate `dist/tinbox-v0.3.0-x86_64-pc-windows-msvc.zip`, `dist/tinbox-v0.3.0-x86_64-pc-windows-msvc-setup.exe` (per-user default, `PATH` toggle, Start Menu & optional Desktop shortcut), and `dist/SHA256SUMS` (including `tinbox-guestd`, `whpx-ctr-init`, and `skills/tinbox/SKILL.md`, strictly excluding `*.elf`, `*.priv`, and `openvmm.exe`)
    - Uploads `tinbox-release-unsigned` workflow artifact (for SignPath handoff)
    - Publishes GitHub Release `v0.3.0`
    - Runs `publish-crates` job (`CARGO_REGISTRY_TOKEN` secret) to publish `tinbox-proto`, `tinbox`, and `tinbox-ui` to `crates.io` in strict dependency order

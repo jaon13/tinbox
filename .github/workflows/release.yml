@@ -10,6 +10,11 @@ on:
         description: "Release tag / version (e.g. v0.3.0)"
         required: true
         default: "v0.3.0"
+      publish_release:
+        description: "Upload/update GitHub Release assets for the specified tag"
+        required: false
+        type: boolean
+        default: false
       publish_crates:
         description: "Also publish tinbox-proto, tinbox, and tinbox-ui to crates.io"
         required: false
@@ -115,8 +120,20 @@ jobs:
           name: guest-binaries
           path: artifacts
 
-      - name: Package ZIP & SHA256SUMS (Python)
-        run: python scripts/build_release.py --version "${{ steps.meta.outputs.tag }}" --skip-build
+      - name: Ensure Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = @('C:\Program Files (x86)\Inno Setup 6\ISCC.exe', 'C:\Program Files\Inno Setup 6\ISCC.exe') | Where-Object { Test-Path $_ }
+          if (-not $iscc) {
+            Write-Host "Installing Inno Setup 6 via Chocolatey..."
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install innosetup failed (exit $LASTEXITCODE)" }
+          } else {
+            Write-Host "Inno Setup 6 already present: $($iscc[0])"
+          }
+
+      - name: Package ZIP, Windows Installer & SHA256SUMS (Python)
+        run: python scripts/build_release.py --version "${{ steps.meta.outputs.tag }}" --skip-build --installer
 
       - name: Upload unsigned release bundle (SignPath handoff)
         uses: actions/upload-artifact@v4
@@ -124,11 +141,12 @@ jobs:
           name: tinbox-release-unsigned
           path: |
             dist/tinbox-${{ steps.meta.outputs.tag }}-x86_64-pc-windows-msvc.zip
+            dist/tinbox-${{ steps.meta.outputs.tag }}-x86_64-pc-windows-msvc-setup.exe
             dist/SHA256SUMS
           if-no-files-found: error
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
@@ -136,6 +154,7 @@ jobs:
           generate_release_notes: true
           files: |
             dist/tinbox-${{ steps.meta.outputs.tag }}-x86_64-pc-windows-msvc.zip
+            dist/tinbox-${{ steps.meta.outputs.tag }}-x86_64-pc-windows-msvc-setup.exe
             dist/SHA256SUMS
 
   publish-crates:

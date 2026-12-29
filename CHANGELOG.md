@@ -86,4 +86,4 @@ All notable changes to `tinbox` and `tinbox-ui` are documented in this file.
 - **Docker-compatible CLI**: `pull`, `images`, `rmi`, `build` (multi-stage `Dockerfile` + build cache), `run`, `exec`, `ps`, `logs`, `stop`, `rm`, `inspect`, `stats`, `volume`, `compose`, `snapshot`, and `kernel`.
 - **Two native UIs**: `tinbox tui` (`ratatui 0.29` + `crossterm`) and `tinbox-ui` (`egui`/`eframe 0.31`, Phosphor Icons Regular MIT).
 - **External `GPL-2.0-only` kernel boundary**: `tinbox kernel status|set|fetch` with pure-Rust RFC 8032 Ed25519 signature + SHA-256 verification.
-- **Release & packaging automation**: CI/release workflows, `scripts/build_release.py`, `scripts/setup-runtime.ps1`, kernel release signer, and WinGet manifest drafts.
+- **Release & packaging automation**: CI/release workflows, `packaging/inno/tinbox.iss` (per-user Inno Setup 6 Windows installer), `scripts/build_release.py`, `scripts/setup-runtime.ps1`, kernel release signer, and WinGet manifest drafts.
