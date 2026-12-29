@@ -2,6 +2,8 @@
 target/
 .cache/
 *.tmp
+__pycache__/
+*.pyc
 
 # External runtime binaries & GPL-2.0-only Linux kernel images (never commit!)
 *.elf
