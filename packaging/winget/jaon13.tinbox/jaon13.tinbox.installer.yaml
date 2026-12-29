@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
 PackageIdentifier: jaon13.tinbox
-PackageVersion: 0.1.1
+PackageVersion: 0.2.0
 InstallerLocale: en-US
 InstallerType: zip
 NestedInstallerType: portable
@@ -15,7 +15,7 @@ Commands:
   - tinbox-ui
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/jaon13/tinbox/releases/download/v0.1.1/tinbox-v0.1.1-x86_64-pc-windows-msvc.zip
-    InstallerSha256: 2EB9E3BE962E31F1A7E8F4DF1F9307A402A363AB16CCE318C2FF55926376CAAF
+    InstallerUrl: https://github.com/jaon13/tinbox/releases/download/v0.2.0/tinbox-v0.2.0-x86_64-pc-windows-msvc.zip
+    InstallerSha256: 8377420F6E83738A7D5C801A4CA2CB3013D8F6CED10F52B2A9C883600E13D83F
 ManifestType: installer
 ManifestVersion: 1.9.0
