@@ -606,7 +606,14 @@ impl OpenVmmRpcProcess {
     ) -> Result<(Self, OpenVmmRpcClient), String> {
         remove_file_quiet(rpc_sock);
         let rpc_arg = format!("path={},transport=ttrpc", rpc_sock.to_string_lossy());
-        let mut child = Command::new(openvmm_bin)
+        let mut cmd = Command::new(openvmm_bin);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let mut child = cmd
             .args([
                 "--hypervisor",
                 "whp",

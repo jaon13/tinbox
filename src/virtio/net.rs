@@ -4,13 +4,16 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpStream, UdpSocket};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
-use smoltcp::phy::{Device, DeviceCapabilities, Medium, RxToken, TxToken};
+use smoltcp::phy::{
+    Checksum, ChecksumCapabilities, Device, DeviceCapabilities, Medium, RxToken, TxToken,
+};
 use smoltcp::socket::tcp;
 use smoltcp::time::Instant as SmolInstant;
 use smoltcp::wire::{EthernetAddress, HardwareAddress, IpAddress, IpCidr, IpListenEndpoint};
@@ -21,15 +24,29 @@ use crate::virtio::queue::{
     VirtDesc, VIRTIO_F_VERSION_1, VRING_DESC_F_WRITE,
 };
 use crate::virtio::VIRTIO_DEVICE_ID_NET;
+use crate::vmm::openvmm_rpc::{set_tcp_buffer_sizes, wait_tcp_readable};
 use crate::vmm::vcpu_loop::VcpuWaker;
 use crate::whpx::win_ffi::PageBuffer;
 
 /// Modern VirtIO 1.0+ `struct virtio_net_hdr_v1` size (always 12 bytes with `VIRTIO_F_VERSION_1`).
 pub const VIRTIO_NET_HDR_SIZE: usize = 12;
 
+const VIRTIO_NET_F_CSUM: u64 = 1 << 0;
+const VIRTIO_NET_F_GUEST_CSUM: u64 = 1 << 1;
+const VIRTIO_NET_F_MTU: u64 = 1 << 3;
 const VIRTIO_NET_F_MAC: u64 = 1 << 5;
 const VIRTIO_NET_F_STATUS: u64 = 1 << 16;
 const VIRTIO_NET_S_LINK_UP: u16 = 1;
+const VIRTIO_NET_HDR_F_DATA_VALID: u8 = 0x02;
+
+/// Tuning flags for [`UserspaceNat`] and [`VirtioNet`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VirtioNetTuning {
+    /// Batch TX ring drain before single `smoltcp` poll, 512 KiB TCP buffers, direct copy, throttled stats.
+    pub fast_path: bool,
+    /// Advertise MTU 9000 + `GUEST_CSUM` offload (`ChecksumCapabilities::ignored()`).
+    pub jumbo_mtu: bool,
+}
 
 /// Guest interface MAC address (`02:57:48:50:58:01`, locally administered `"WHPX"`).
 pub const GUEST_MAC: [u8; 6] = [0x02, 0x57, 0x48, 0x50, 0x58, 0x01];
@@ -53,7 +70,12 @@ const IP_PROTO_ICMP: u8 = 1;
 const IP_PROTO_TCP: u8 = 6;
 const IP_PROTO_UDP: u8 = 17;
 const MAX_ETH_FRAME: usize = 1514;
+const JUMBO_MTU: u16 = 9000;
+const JUMBO_ETH_FRAME: usize = 9014;
+const NET_QUEUE_MAX_STD: u16 = 256;
+const NET_QUEUE_MAX_FAST: u16 = 1024;
 const TCP_SOCKET_BUF_SIZE: usize = 65_536;
+const TCP_SOCKET_BUF_FAST: usize = 1_048_576;
 const MAX_TCP_SESSIONS: usize = 128;
 const MAX_UDP_SESSIONS: usize = 64;
 const UDP_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
@@ -97,13 +119,17 @@ fn format_mac(mac: [u8; 6]) -> String {
 struct NatPhyDevice {
     rx_queue: VecDeque<Vec<u8>>,
     tx_queue: VecDeque<Vec<u8>>,
+    fast_path: bool,
+    jumbo_mtu: bool,
 }
 
 impl NatPhyDevice {
-    fn new() -> Self {
+    fn new(fast_path: bool, jumbo_mtu: bool) -> Self {
         Self {
             rx_queue: VecDeque::new(),
             tx_queue: VecDeque::new(),
+            fast_path,
+            jumbo_mtu,
         }
     }
 }
@@ -152,9 +178,177 @@ impl Device for NatPhyDevice {
     fn capabilities(&self) -> DeviceCapabilities {
         let mut caps = DeviceCapabilities::default();
         caps.medium = Medium::Ethernet;
-        caps.max_transmission_unit = MAX_ETH_FRAME;
-        caps.max_burst_size = Some(64);
+        caps.max_transmission_unit = if self.jumbo_mtu {
+            JUMBO_ETH_FRAME
+        } else {
+            MAX_ETH_FRAME
+        };
+        caps.max_burst_size = if self.fast_path { None } else { Some(64) };
+        if self.jumbo_mtu {
+            // Keep IPv4 header + ICMPv4 checksums computed in software so Linux ip_rcv_core()
+            // never drops frames; offload TCP/UDP checksums via VIRTIO_NET_F_GUEST_CSUM/CSUM.
+            let mut csum = ChecksumCapabilities::default();
+            csum.ipv4 = Checksum::Tx;
+            csum.icmpv4 = Checksum::Tx;
+            csum.tcp = Checksum::None;
+            csum.udp = Checksum::None;
+            caps.checksum = csum;
+        }
         caps
+    }
+}
+
+struct AsyncNetRxBuf {
+    buf: VecDeque<u8>,
+    eof: bool,
+}
+
+struct AsyncNetTcpRx {
+    shared: Arc<(Mutex<AsyncNetRxBuf>, Condvar)>,
+    stop: Arc<AtomicBool>,
+    handle: Option<thread::JoinHandle<()>>,
+}
+
+impl AsyncNetTcpRx {
+    fn spawn(stream: TcpStream, cap: usize, waker: VcpuWaker) -> Self {
+        let shared = Arc::new((
+            Mutex::new(AsyncNetRxBuf {
+                buf: VecDeque::new(),
+                eof: false,
+            }),
+            Condvar::new(),
+        ));
+        let stop = Arc::new(AtomicBool::new(false));
+        let shared_c = Arc::clone(&shared);
+        let stop_c = Arc::clone(&stop);
+
+        let handle = thread::spawn(move || {
+            let mut scratch = vec![0u8; 65_536];
+            let (lock, cvar) = &*shared_c;
+            while !stop_c.load(Ordering::Relaxed) {
+                let need_wait = match lock.lock() {
+                    Ok(st) => {
+                        if st.buf.len() >= cap {
+                            match cvar.wait_timeout(st, Duration::from_millis(50)) {
+                                Ok((g, _)) => g.buf.len() >= cap,
+                                Err(_) => break,
+                            }
+                        } else {
+                            false
+                        }
+                    }
+                    Err(_) => break,
+                };
+                if need_wait {
+                    continue;
+                }
+                match wait_tcp_readable(&stream, Duration::from_millis(50)) {
+                    Ok(false) => continue,
+                    Ok(true) => {}
+                    Err(_) => {
+                        if let Ok(mut st) = lock.lock() {
+                            st.eof = true;
+                        }
+                        waker.wake();
+                        break;
+                    }
+                }
+                if stop_c.load(Ordering::Relaxed) {
+                    break;
+                }
+                let mut pushed = false;
+                let mut hit_eof = false;
+                let mut avail = match lock.lock() {
+                    Ok(st) => cap.saturating_sub(st.buf.len()),
+                    Err(_) => break,
+                };
+                while avail > 0 && !stop_c.load(Ordering::Relaxed) {
+                    let take = avail.min(scratch.len());
+                    match (&stream).read(&mut scratch[..take]) {
+                        Ok(0) => {
+                            hit_eof = true;
+                            break;
+                        }
+                        Ok(n) => {
+                            if let Ok(mut st) = lock.lock() {
+                                st.buf.extend(&scratch[..n]);
+                                avail = cap.saturating_sub(st.buf.len());
+                            } else {
+                                hit_eof = true;
+                                break;
+                            }
+                            pushed = true;
+                        }
+                        Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+                        Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                        Err(_) => {
+                            hit_eof = true;
+                            break;
+                        }
+                    }
+                }
+                if hit_eof {
+                    if let Ok(mut st) = lock.lock() {
+                        st.eof = true;
+                    }
+                    waker.wake();
+                    break;
+                }
+                if pushed {
+                    waker.wake();
+                }
+            }
+        });
+
+        Self {
+            shared,
+            stop,
+            handle: Some(handle),
+        }
+    }
+
+    fn drain_into_socket(&self, sock: &mut tcp::Socket<'_>) -> (usize, bool) {
+        let (lock, cvar) = &*self.shared;
+        let Ok(mut st) = lock.lock() else {
+            return (0, true);
+        };
+        let mut total_sent = 0usize;
+        while sock.can_send() && !st.buf.is_empty() {
+            let (front, _) = st.buf.as_slices();
+            if front.is_empty() {
+                st.buf.make_contiguous();
+                continue;
+            }
+            match sock.send_slice(front) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    st.buf.drain(..n);
+                    total_sent += n;
+                }
+            }
+        }
+        if total_sent > 0 {
+            cvar.notify_one();
+        }
+        let eof = st.eof && st.buf.is_empty();
+        (total_sent, eof)
+    }
+
+    fn stop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let (_, cvar) = &*self.shared;
+        cvar.notify_all();
+        if let Some(h) = self.handle.take() {
+            if h.join().is_err() {
+                eprintln!("virtio-net async TCP RX reader thread panicked");
+            }
+        }
+    }
+}
+
+impl Drop for AsyncNetTcpRx {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -169,11 +363,33 @@ struct TcpNatSession {
     guest_ep: (Ipv4Addr, u16),
     remote_ep: (Ipv4Addr, u16),
     host_state: HostTcpState,
+    rx_reader: Option<AsyncNetTcpRx>,
     to_host_buf: VecDeque<u8>,
     to_guest_buf: VecDeque<u8>,
     host_eof: bool,
     guest_closed_write: bool,
     abort_issued: bool,
+}
+
+impl TcpNatSession {
+    fn shutdown_and_join(&mut self) {
+        if let HostTcpState::Connected(stream) = &self.host_state {
+            if let Err(err) = stream.shutdown(Shutdown::Both) {
+                if err.kind() != ErrorKind::NotConnected {
+                    eprintln!("virtio-net TCP shutdown during drop: {err}");
+                }
+            }
+        }
+        if let Some(mut reader) = self.rx_reader.take() {
+            reader.stop();
+        }
+    }
+}
+
+impl Drop for TcpNatSession {
+    fn drop(&mut self) {
+        self.shutdown_and_join();
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -205,24 +421,42 @@ pub struct UserspaceNat {
     next_ip_id: u16,
     start_instant: Instant,
     waker: VcpuWaker,
+    tuning: VirtioNetTuning,
+    tcp_buf_size: usize,
+    poll_scratch: Vec<u8>,
 }
 
 impl UserspaceNat {
     /// Creates a new userspace NAT gateway bound to `10.0.2.2/24` and `10.0.2.3/24` with `any_ip`.
     #[must_use]
     pub fn new(waker: VcpuWaker) -> Self {
-        Self::with_mesh(waker, HashMap::new(), HashMap::new())
+        Self::with_mesh_and_tuning(
+            waker,
+            HashMap::new(),
+            HashMap::new(),
+            VirtioNetTuning::default(),
+        )
     }
 
-    /// Creates a userspace NAT gateway with built-in compose service DNS `A` records
-    /// and private mesh `(virtual_ip, service_port) -> 127.0.0.1:<host_port>` TCP routes.
+    /// Creates a new userspace NAT gateway with compose mesh DNS/routes and default tuning.
     #[must_use]
     pub fn with_mesh(
         waker: VcpuWaker,
         mesh_dns: HashMap<String, Ipv4Addr>,
         mesh_tcp_routes: HashMap<(Ipv4Addr, u16), u16>,
     ) -> Self {
-        let mut phy = NatPhyDevice::new();
+        Self::with_mesh_and_tuning(waker, mesh_dns, mesh_tcp_routes, VirtioNetTuning::default())
+    }
+
+    /// Creates a new userspace NAT gateway with compose service DNS, mesh routes, and tuning flags.
+    #[must_use]
+    pub fn with_mesh_and_tuning(
+        waker: VcpuWaker,
+        mesh_dns: HashMap<String, Ipv4Addr>,
+        mesh_tcp_routes: HashMap<(Ipv4Addr, u16), u16>,
+        tuning: VirtioNetTuning,
+    ) -> Self {
+        let mut phy = NatPhyDevice::new(tuning.fast_path, tuning.jumbo_mtu);
         let config = Config::new(HardwareAddress::Ethernet(EthernetAddress(GATEWAY_MAC)));
         let mut iface = Interface::new(config, &mut phy, SmolInstant::from_micros(0));
         iface.set_any_ip(true);
@@ -231,6 +465,12 @@ impl UserspaceNat {
             let _dns_ok = addrs.push(IpCidr::new(IpAddress::Ipv4(DNS_IP), 24));
         });
         let _route_ok = iface.routes_mut().add_default_ipv4_route(GATEWAY_IP);
+        let tcp_buf_size = if tuning.fast_path {
+            TCP_SOCKET_BUF_FAST
+        } else {
+            TCP_SOCKET_BUF_SIZE
+        };
+        let scratch_len = if tuning.fast_path { 65_536 } else { 16_384 };
         Self {
             phy,
             iface,
@@ -243,6 +483,9 @@ impl UserspaceNat {
             next_ip_id: 1,
             start_instant: Instant::now(),
             waker,
+            tuning,
+            tcp_buf_size,
+            poll_scratch: vec![0u8; scratch_len],
         }
     }
 
@@ -250,8 +493,8 @@ impl UserspaceNat {
         SmolInstant::from_micros(self.start_instant.elapsed().as_micros() as i64)
     }
 
-    /// Processes a raw Ethernet frame transmitted by the guest (`virtio-net` TX).
-    pub fn handle_guest_frame(&mut self, frame: &[u8], stats: &mut NetStats) {
+    /// Ingests one guest TX Ethernet frame into the queues without polling `smoltcp` yet.
+    pub fn ingest_guest_frame(&mut self, frame: &[u8], stats: &mut NetStats) {
         if frame.len() < ETH_HEADER_LEN {
             return;
         }
@@ -271,6 +514,11 @@ impl UserspaceNat {
             }
             _ => {}
         }
+    }
+
+    /// Processes a raw Ethernet frame transmitted by the guest (`virtio-net` TX) and polls immediately.
+    pub fn handle_guest_frame(&mut self, frame: &[u8], stats: &mut NetStats) {
+        self.ingest_guest_frame(frame, stats);
         self.poll(stats);
     }
 
@@ -446,9 +694,13 @@ impl UserspaceNat {
             return;
         }
 
-        let rx_buf = tcp::SocketBuffer::new(vec![0u8; TCP_SOCKET_BUF_SIZE]);
-        let tx_buf = tcp::SocketBuffer::new(vec![0u8; TCP_SOCKET_BUF_SIZE]);
+        let rx_buf = tcp::SocketBuffer::new(vec![0u8; self.tcp_buf_size]);
+        let tx_buf = tcp::SocketBuffer::new(vec![0u8; self.tcp_buf_size]);
         let mut sock = tcp::Socket::new(rx_buf, tx_buf);
+        if self.tuning.fast_path {
+            sock.set_ack_delay(None);
+            sock.set_nagle_enabled(false);
+        }
         let listen_ep = IpListenEndpoint {
             addr: Some(IpAddress::Ipv4(dst_ip)),
             port: dst_port,
@@ -468,11 +720,15 @@ impl UserspaceNat {
         };
         let (tx, rx) = mpsc::channel::<Result<TcpStream, String>>();
         let waker = self.waker.clone();
+        let fast_path = self.tuning.fast_path;
         thread::spawn(move || {
             let res = TcpStream::connect_timeout(&host_target.into(), TCP_CONNECT_TIMEOUT)
                 .map_err(|e| e.to_string())
                 .and_then(|stream| {
                     stream.set_nodelay(true).map_err(|e| e.to_string())?;
+                    if fast_path {
+                        set_tcp_buffer_sizes(&stream, TCP_SOCKET_BUF_FAST);
+                    }
                     stream.set_nonblocking(true).map_err(|e| e.to_string())?;
                     Ok(stream)
                 });
@@ -486,6 +742,7 @@ impl UserspaceNat {
             guest_ep: (src_ip, src_port),
             remote_ep: (dst_ip, dst_port),
             host_state: HostTcpState::Connecting(rx),
+            rx_reader: None,
             to_host_buf: VecDeque::new(),
             to_guest_buf: VecDeque::new(),
             host_eof: false,
@@ -496,12 +753,20 @@ impl UserspaceNat {
 
     /// Advances `smoltcp`, drains host UDP/TCP sockets, and emits pending Ethernet frames.
     pub fn poll(&mut self, stats: &mut NetStats) {
-        let now = self.smol_now();
-        let _poll1 = self.iface.poll(now, &mut self.phy, &mut self.sockets);
-        self.poll_udp_sessions(stats);
-        self.poll_tcp_sessions(stats);
-        let now2 = self.smol_now();
-        let _poll2 = self.iface.poll(now2, &mut self.phy, &mut self.sockets);
+        let max_iters = if self.tuning.fast_path { 8 } else { 1 };
+        for iter in 0..max_iters {
+            let now = self.smol_now();
+            let _poll1 = self.iface.poll(now, &mut self.phy, &mut self.sockets);
+            if iter == 0 {
+                self.poll_udp_sessions(stats);
+            }
+            let moved = self.poll_tcp_sessions(stats);
+            let now2 = self.smol_now();
+            let _poll2 = self.iface.poll(now2, &mut self.phy, &mut self.sockets);
+            if !moved && self.phy.rx_queue.is_empty() {
+                break;
+            }
+        }
     }
 
     fn poll_udp_sessions(&mut self, stats: &mut NetStats) {
@@ -559,15 +824,25 @@ impl UserspaceNat {
         }
     }
 
-    fn poll_tcp_sessions(&mut self, stats: &mut NetStats) {
-        let mut scratch = [0u8; 16_384];
+    fn poll_tcp_sessions(&mut self, stats: &mut NetStats) -> bool {
+        let fast = self.tuning.fast_path;
+        let tcp_buf_cap = self.tcp_buf_size;
+        let waker = self.waker.clone();
+        let mut scratch = std::mem::take(&mut self.poll_scratch);
         let mut finished_indices: Vec<usize> = Vec::new();
+        let mut moved_any = false;
 
         for (idx, sess) in self.tcp_sessions.iter_mut().enumerate() {
             // 1. Check async TCP connect completion
             if let HostTcpState::Connecting(rx) = &sess.host_state {
                 match rx.try_recv() {
                     Ok(Ok(stream)) => {
+                        if fast && sess.rx_reader.is_none() {
+                            if let Ok(cloned) = stream.try_clone() {
+                                sess.rx_reader =
+                                    Some(AsyncNetTcpRx::spawn(cloned, tcp_buf_cap, waker.clone()));
+                            }
+                        }
                         sess.host_state = HostTcpState::Connected(stream);
                         stats.tcp_sessions_established += 1;
                     }
@@ -593,9 +868,40 @@ impl UserspaceNat {
             }
 
             if let HostTcpState::Connected(stream) = &mut sess.host_state {
-                // Guest -> Host
-                while sock.can_recv() && sess.to_host_buf.len() < TCP_SOCKET_BUF_SIZE {
-                    let cap = TCP_SOCKET_BUF_SIZE - sess.to_host_buf.len();
+                // Guest -> Host (direct write fast-path avoids intermediate VecDeque copy)
+                if fast && sess.to_host_buf.is_empty() {
+                    while sock.can_recv() {
+                        let mut broke = false;
+                        let recv_res = sock.recv(|data| match stream.write(data) {
+                            Ok(0) => {
+                                broke = true;
+                                (0, 0)
+                            }
+                            Ok(n) => (n, n),
+                            Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                                broke = true;
+                                (0, 0)
+                            }
+                            Err(err) if err.kind() == ErrorKind::Interrupted => (0, 0),
+                            Err(_) => {
+                                broke = true;
+                                (0, usize::MAX)
+                            }
+                        });
+                        match recv_res {
+                            Ok(usize::MAX) => {
+                                sock.abort();
+                                break;
+                            }
+                            Ok(0) | Err(_) if broke => break,
+                            Ok(0) | Err(_) => break,
+                            Ok(_) if broke => break,
+                            Ok(_) => {}
+                        }
+                    }
+                }
+                while sock.can_recv() && sess.to_host_buf.len() < tcp_buf_cap {
+                    let cap = tcp_buf_cap - sess.to_host_buf.len();
                     let recv_res = sock.recv(|data| {
                         let take = data.len().min(cap);
                         sess.to_host_buf.extend(&data[..take]);
@@ -636,38 +942,84 @@ impl UserspaceNat {
                     sess.guest_closed_write = true;
                 }
 
-                // Host -> Guest
-                if !sess.host_eof {
-                    while sess.to_guest_buf.len() < TCP_SOCKET_BUF_SIZE {
-                        let cap =
-                            (TCP_SOCKET_BUF_SIZE - sess.to_guest_buf.len()).min(scratch.len());
-                        match stream.read(&mut scratch[..cap]) {
-                            Ok(0) => {
+                // Host -> Guest (event-driven reader thread when fast_path is active)
+                if let Some(reader) = &sess.rx_reader {
+                    if !sess.host_eof {
+                        let (sent, eof) = reader.drain_into_socket(sock);
+                        if sent > 0 {
+                            moved_any = true;
+                        }
+                        if eof {
+                            sess.host_eof = true;
+                        }
+                    }
+                } else {
+                    if fast && !sess.host_eof && sess.to_guest_buf.is_empty() {
+                        while sock.can_send() {
+                            let mut eof = false;
+                            let mut stop = false;
+                            let send_res = sock.send(|buf| match stream.read(buf) {
+                                Ok(0) => {
+                                    eof = true;
+                                    stop = true;
+                                    (0, 0)
+                                }
+                                Ok(n) => (n, n),
+                                Err(err) if err.kind() == ErrorKind::WouldBlock => {
+                                    stop = true;
+                                    (0, 0)
+                                }
+                                Err(err) if err.kind() == ErrorKind::Interrupted => (0, 0),
+                                Err(_) => {
+                                    eof = true;
+                                    stop = true;
+                                    (0, 0)
+                                }
+                            });
+                            if eof {
                                 sess.host_eof = true;
-                                break;
                             }
-                            Ok(n) => {
-                                sess.to_guest_buf.extend(&scratch[..n]);
+                            if matches!(send_res, Ok(n) if n > 0) {
+                                moved_any = true;
                             }
-                            Err(err) if err.kind() == ErrorKind::WouldBlock => break,
-                            Err(err) if err.kind() == ErrorKind::Interrupted => continue,
-                            Err(_) => {
-                                sess.host_eof = true;
+                            if stop || !matches!(send_res, Ok(n) if n > 0) {
                                 break;
                             }
                         }
                     }
-                }
-                while sock.can_send() && !sess.to_guest_buf.is_empty() {
-                    let (front, _) = sess.to_guest_buf.as_slices();
-                    if front.is_empty() {
-                        sess.to_guest_buf.make_contiguous();
-                        continue;
+                    if !sess.host_eof {
+                        while sess.to_guest_buf.len() < tcp_buf_cap {
+                            let cap = (tcp_buf_cap - sess.to_guest_buf.len()).min(scratch.len());
+                            match stream.read(&mut scratch[..cap]) {
+                                Ok(0) => {
+                                    sess.host_eof = true;
+                                    break;
+                                }
+                                Ok(n) => {
+                                    sess.to_guest_buf.extend(&scratch[..n]);
+                                    moved_any = true;
+                                }
+                                Err(err) if err.kind() == ErrorKind::WouldBlock => break,
+                                Err(err) if err.kind() == ErrorKind::Interrupted => continue,
+                                Err(_) => {
+                                    sess.host_eof = true;
+                                    break;
+                                }
+                            }
+                        }
                     }
-                    match sock.send_slice(front) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => {
-                            sess.to_guest_buf.drain(..n);
+                    while sock.can_send() && !sess.to_guest_buf.is_empty() {
+                        let (front, _) = sess.to_guest_buf.as_slices();
+                        if front.is_empty() {
+                            sess.to_guest_buf.make_contiguous();
+                            continue;
+                        }
+                        match sock.send_slice(front) {
+                            Ok(0) | Err(_) => break,
+                            Ok(n) => {
+                                sess.to_guest_buf.drain(..n);
+                                moved_any = true;
+                            }
                         }
                     }
                 }
@@ -687,11 +1039,14 @@ impl UserspaceNat {
             }
         }
 
+        self.poll_scratch = scratch;
         for idx in finished_indices.into_iter().rev() {
-            let sess = self.tcp_sessions.remove(idx);
+            let mut sess = self.tcp_sessions.remove(idx);
+            sess.shutdown_and_join();
             self.sockets.remove(sess.handle);
             stats.tcp_sessions_closed += 1;
         }
+        moved_any
     }
 
     fn build_udp_reply_frame(
@@ -805,6 +1160,11 @@ fn udp_ipv4_checksum(src_ip: Ipv4Addr, dst_ip: Ipv4Addr, udp_segment: &[u8]) -> 
 pub struct VirtioNet {
     transport: MmioTransport,
     nat: UserspaceNat,
+    tuning: VirtioNetTuning,
+    tx_scratch: Vec<u8>,
+    chain_scratch: Vec<VirtDesc>,
+    ops_since_sync: u32,
+    last_stats_sync: Instant,
     local_stats: NetStats,
     stats: Arc<Mutex<NetStats>>,
 }
@@ -813,7 +1173,12 @@ impl VirtioNet {
     /// Creates a new `VirtioNet` device with MAC `02:57:48:50:58:01` and `smoltcp` userspace NAT.
     #[must_use]
     pub fn new(waker: VcpuWaker) -> (Self, Arc<Mutex<NetStats>>) {
-        Self::with_mesh(waker, HashMap::new(), HashMap::new())
+        Self::with_mesh_and_tuning(
+            waker,
+            HashMap::new(),
+            HashMap::new(),
+            VirtioNetTuning::default(),
+        )
     }
 
     /// Creates a `VirtioNet` device configured with compose service DNS and private mesh routes.
@@ -823,7 +1188,26 @@ impl VirtioNet {
         mesh_dns: HashMap<String, Ipv4Addr>,
         mesh_tcp_routes: HashMap<(Ipv4Addr, u16), u16>,
     ) -> (Self, Arc<Mutex<NetStats>>) {
-        let features = VIRTIO_F_VERSION_1 | VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS;
+        Self::with_mesh_and_tuning(waker, mesh_dns, mesh_tcp_routes, VirtioNetTuning::default())
+    }
+
+    /// Creates a `VirtioNet` device with compose mesh routes and optional fast-path / jumbo MTU tuning.
+    #[must_use]
+    pub fn with_mesh_and_tuning(
+        waker: VcpuWaker,
+        mesh_dns: HashMap<String, Ipv4Addr>,
+        mesh_tcp_routes: HashMap<(Ipv4Addr, u16), u16>,
+        tuning: VirtioNetTuning,
+    ) -> (Self, Arc<Mutex<NetStats>>) {
+        let mut features = VIRTIO_F_VERSION_1 | VIRTIO_NET_F_MAC | VIRTIO_NET_F_STATUS;
+        if tuning.jumbo_mtu {
+            features |= VIRTIO_NET_F_MTU | VIRTIO_NET_F_GUEST_CSUM | VIRTIO_NET_F_CSUM;
+        }
+        let queue_max = if tuning.fast_path {
+            NET_QUEUE_MAX_FAST
+        } else {
+            NET_QUEUE_MAX_STD
+        };
         let local_stats = NetStats {
             guest_mac: format_mac(GUEST_MAC),
             gateway_ip: GATEWAY_IP.to_string(),
@@ -832,24 +1216,48 @@ impl VirtioNet {
         };
         let stats = Arc::new(Mutex::new(local_stats.clone()));
         let dev = Self {
-            transport: MmioTransport::new(VIRTIO_DEVICE_ID_NET, features, 2),
-            nat: UserspaceNat::with_mesh(waker, mesh_dns, mesh_tcp_routes),
+            transport: MmioTransport::with_queue_max(VIRTIO_DEVICE_ID_NET, features, 2, queue_max),
+            nat: UserspaceNat::with_mesh_and_tuning(waker, mesh_dns, mesh_tcp_routes, tuning),
+            tuning,
+            tx_scratch: Vec::with_capacity(if tuning.jumbo_mtu {
+                JUMBO_ETH_FRAME + VIRTIO_NET_HDR_SIZE
+            } else {
+                MAX_ETH_FRAME + VIRTIO_NET_HDR_SIZE
+            }),
+            chain_scratch: Vec::with_capacity(8),
+            ops_since_sync: 0,
+            last_stats_sync: Instant::now(),
             local_stats,
             stats: Arc::clone(&stats),
         };
         (dev, stats)
     }
 
-    fn config_space() -> [u8; 12] {
+    fn config_space(&self) -> [u8; 12] {
+        let mtu = if self.tuning.jumbo_mtu {
+            JUMBO_MTU
+        } else {
+            1500u16
+        };
         let mut cfg = [0u8; 12];
         cfg[0..6].copy_from_slice(&GUEST_MAC);
         cfg[6..8].copy_from_slice(&VIRTIO_NET_S_LINK_UP.to_le_bytes());
         cfg[8..10].copy_from_slice(&1u16.to_le_bytes()); // max_virtqueue_pairs
-        cfg[10..12].copy_from_slice(&1500u16.to_le_bytes()); // mtu
+        cfg[10..12].copy_from_slice(&mtu.to_le_bytes()); // mtu
         cfg
     }
 
-    fn sync_stats(&mut self) {
+    fn sync_stats(&mut self, force: bool) {
+        if self.tuning.fast_path && !force {
+            self.ops_since_sync += 1;
+            if self.ops_since_sync < 256
+                && self.last_stats_sync.elapsed() < Duration::from_millis(50)
+            {
+                return;
+            }
+        }
+        self.ops_since_sync = 0;
+        self.last_stats_sync = Instant::now();
         self.local_stats.total_reads = self.transport.total_reads;
         self.local_stats.total_writes = self.transport.total_writes;
         self.local_stats.queue_notifies = self.transport.queue_notifies;
@@ -861,15 +1269,16 @@ impl VirtioNet {
 
     fn process_tx_queue(&mut self, ram: &mut PageBuffer) -> bool {
         let mut processed_any = false;
+        let mut chain = std::mem::take(&mut self.chain_scratch);
         loop {
-            let popped = match self.transport.queues[1].pop_avail(ram) {
+            let popped = match self.transport.queues[1].pop_avail_into(ram, &mut chain) {
                 Ok(v) => v,
                 Err(_) => {
                     self.local_stats.errors += 1;
                     break;
                 }
             };
-            let Some((head, chain)) = popped else {
+            let Some(head) = popped else {
                 break;
             };
             self.handle_tx_chain(&chain, ram);
@@ -878,35 +1287,50 @@ impl VirtioNet {
             }
             processed_any = true;
         }
+        self.chain_scratch = chain;
         processed_any
     }
 
     fn handle_tx_chain(&mut self, chain: &[VirtDesc], ram: &PageBuffer) {
-        let mut raw = Vec::new();
+        self.tx_scratch.clear();
         for &desc in chain {
             if (desc.flags & VRING_DESC_F_WRITE) == 0 && desc.len > 0 {
                 let Ok(slice) = ram.read_slice(desc.addr as usize, desc.len as usize) else {
                     self.local_stats.errors += 1;
                     return;
                 };
-                raw.extend_from_slice(slice);
+                self.tx_scratch.extend_from_slice(slice);
             }
         }
-        if raw.len() <= VIRTIO_NET_HDR_SIZE {
+        if self.tx_scratch.len() <= VIRTIO_NET_HDR_SIZE {
             return;
         }
-        let frame = &raw[VIRTIO_NET_HDR_SIZE..];
+        let frame_len = self.tx_scratch.len() - VIRTIO_NET_HDR_SIZE;
         self.local_stats.tx_frames += 1;
-        self.local_stats.tx_bytes += frame.len() as u64;
-        self.nat.handle_guest_frame(frame, &mut self.local_stats);
+        self.local_stats.tx_bytes += frame_len as u64;
+        if self.tuning.fast_path {
+            self.nat.ingest_guest_frame(
+                &self.tx_scratch[VIRTIO_NET_HDR_SIZE..],
+                &mut self.local_stats,
+            );
+        } else {
+            self.nat.handle_guest_frame(
+                &self.tx_scratch[VIRTIO_NET_HDR_SIZE..],
+                &mut self.local_stats,
+            );
+        }
     }
 
     fn write_rx_chain(
         chain: &[VirtDesc],
         frame: &[u8],
         ram: &mut PageBuffer,
+        data_valid_flag: bool,
     ) -> Result<u32, String> {
-        let hdr = [0u8; VIRTIO_NET_HDR_SIZE];
+        let mut hdr = [0u8; VIRTIO_NET_HDR_SIZE];
+        if data_valid_flag {
+            hdr[0] = VIRTIO_NET_HDR_F_DATA_VALID;
+        }
         let total_len = VIRTIO_NET_HDR_SIZE + frame.len();
         let mut written = 0usize;
 
@@ -948,21 +1372,22 @@ impl VirtioNet {
             return false;
         }
         let mut pushed_any = false;
+        let mut chain = std::mem::take(&mut self.chain_scratch);
         while self.nat.peek_guest_rx().is_some() {
-            let popped = match self.transport.queues[0].pop_avail(ram) {
+            let popped = match self.transport.queues[0].pop_avail_into(ram, &mut chain) {
                 Ok(v) => v,
                 Err(_) => {
                     self.local_stats.errors += 1;
                     break;
                 }
             };
-            let Some((head, chain)) = popped else {
+            let Some(head) = popped else {
                 break;
             };
             let Some(frame) = self.nat.pop_guest_rx() else {
                 break;
             };
-            match Self::write_rx_chain(&chain, &frame, ram) {
+            match Self::write_rx_chain(&chain, &frame, ram, self.tuning.jumbo_mtu) {
                 Ok(written) => {
                     if self.transport.queues[0]
                         .push_used(ram, head, written)
@@ -983,6 +1408,7 @@ impl VirtioNet {
                 }
             }
         }
+        self.chain_scratch = chain;
         pushed_any
     }
 }
@@ -1001,13 +1427,13 @@ impl MmioDevice for VirtioNet {
     ) -> IrqAction {
         if offset >= 0x100 {
             self.transport.total_reads += 1;
-            let cfg = Self::config_space();
+            let cfg = self.config_space();
             read_config_bytes(&cfg, (offset - 0x100) as usize, size, data);
         } else {
             let val = self.transport.read_common_u32(offset);
             write_le_u32_to_slice(val, size, data);
         }
-        self.sync_stats();
+        self.sync_stats(false);
         IrqAction::None
     }
 
@@ -1020,7 +1446,7 @@ impl MmioDevice for VirtioNet {
     ) -> IrqAction {
         if offset >= 0x100 {
             self.transport.total_writes += 1;
-            self.sync_stats();
+            self.sync_stats(true);
             return IrqAction::None;
         }
         let val = read_le_u32_from_slice(data, size);
@@ -1044,7 +1470,7 @@ impl MmioDevice for VirtioNet {
             }
             Some(_) | None => {}
         }
-        self.sync_stats();
+        self.sync_stats(notify_q.is_none());
         if signal {
             self.transport.signal_used_ring()
         } else {
@@ -1055,7 +1481,7 @@ impl MmioDevice for VirtioNet {
     fn poll(&mut self, ram: &mut PageBuffer) -> IrqAction {
         self.nat.poll(&mut self.local_stats);
         let pushed = self.flush_rx_queue(ram);
-        self.sync_stats();
+        self.sync_stats(false);
         if pushed {
             self.transport.signal_used_ring()
         } else {
@@ -1285,5 +1711,98 @@ mod tests {
         let dns_resp = &reply[ETH_HEADER_LEN + 20 + 8..];
         assert_eq!(&dns_resp[0..2], &[0xAB, 0xCD]);
         assert_eq!(&dns_resp[dns_resp.len() - 4..], &[10, 89, 0, 10]);
+    }
+
+    #[test]
+    fn jumbo_mtu_and_fast_path_configure_capabilities_and_mtu() {
+        let (std_dev, _) = VirtioNet::new(VcpuWaker::new());
+        let std_cfg = std_dev.config_space();
+        assert_eq!(u16::from_le_bytes([std_cfg[10], std_cfg[11]]), 1500);
+        assert_eq!(std_dev.nat.phy.capabilities().max_transmission_unit, 1514);
+
+        let (fast_dev, _) = VirtioNet::with_mesh_and_tuning(
+            VcpuWaker::new(),
+            HashMap::new(),
+            HashMap::new(),
+            VirtioNetTuning {
+                fast_path: true,
+                jumbo_mtu: true,
+            },
+        );
+        assert_eq!(jumbo_cfg_mtu(&fast_dev), 9000);
+        assert_eq!(fast_dev.nat.phy.capabilities().max_transmission_unit, 9014);
+        assert_eq!(fast_dev.nat.tcp_buf_size, TCP_SOCKET_BUF_FAST);
+        assert_eq!(fast_dev.transport.queues[0].max_size, NET_QUEUE_MAX_FAST);
+        assert_eq!(fast_dev.nat.phy.capabilities().max_burst_size, None);
+    }
+
+    fn jumbo_cfg_mtu(dev: &VirtioNet) -> u16 {
+        let cfg = dev.config_space();
+        u16::from_le_bytes([cfg[10], cfg[11]])
+    }
+
+    #[test]
+    fn jumbo_mtu_emits_syn_ack_with_valid_ipv4_header_checksum() {
+        let mut nat = UserspaceNat::with_mesh_and_tuning(
+            VcpuWaker::new(),
+            HashMap::new(),
+            HashMap::new(),
+            VirtioNetTuning {
+                fast_path: true,
+                jumbo_mtu: true,
+            },
+        );
+        let mut stats = NetStats::default();
+
+        // Populate ARP
+        let arp = build_arp_request(GUEST_MAC, GUEST_IP, GATEWAY_IP);
+        nat.handle_guest_frame(&arp, &mut stats);
+        let _arp_reply = nat.pop_guest_rx().unwrap();
+
+        let dst_ip = Ipv4Addr::new(104, 20, 23, 154);
+        let mut frame = vec![0u8; 14 + 20 + 20];
+        frame[0..6].copy_from_slice(&GATEWAY_MAC);
+        frame[6..12].copy_from_slice(&GUEST_MAC);
+        frame[12..14].copy_from_slice(&ETH_TYPE_IPV4.to_be_bytes());
+        let ip = &mut frame[14..34];
+        ip[0] = 0x45;
+        ip[2..4].copy_from_slice(&40u16.to_be_bytes());
+        ip[8] = 64;
+        ip[9] = IP_PROTO_TCP;
+        ip[12..16].copy_from_slice(&GUEST_IP.octets());
+        ip[16..20].copy_from_slice(&dst_ip.octets());
+        let ip_ck = internet_checksum(ip);
+        ip[10..12].copy_from_slice(&ip_ck.to_be_bytes());
+
+        let tcp = &mut frame[34..54];
+        tcp[0..2].copy_from_slice(&54322u16.to_be_bytes());
+        tcp[2..4].copy_from_slice(&80u16.to_be_bytes());
+        tcp[4..8].copy_from_slice(&0x0506_0708u32.to_be_bytes());
+        tcp[12] = 0x50;
+        tcp[13] = 0x02; // SYN
+        tcp[14..16].copy_from_slice(&65535u16.to_be_bytes());
+        // Valid TCP checksum is ignored by smoltcp when Checksum::None, but compute anyway for sanity.
+        let mut sum: u32 = 0;
+        for b in [GUEST_IP.octets(), dst_ip.octets()] {
+            sum += u32::from(u16::from_be_bytes([b[0], b[1]]));
+            sum += u32::from(u16::from_be_bytes([b[2], b[3]]));
+        }
+        sum += u32::from(IP_PROTO_TCP) + 20u32;
+        let (chunks, _) = tcp.as_chunks::<2>();
+        for c in chunks {
+            sum += u32::from(u16::from_be_bytes(*c));
+        }
+        while (sum >> 16) != 0 {
+            sum = (sum & 0xFFFF) + (sum >> 16);
+        }
+        tcp[16..18].copy_from_slice(&(!(sum as u16)).to_be_bytes());
+
+        nat.handle_guest_frame(&frame, &mut stats);
+        let syn_ack = nat
+            .pop_guest_rx()
+            .expect("expected SYN-ACK under jumbo_mtu");
+        assert_eq!(syn_ack[34 + 13] & 0x12, 0x12);
+        // Critical: IPv4 header checksum MUST validate to 0 so Linux ip_rcv_core() accepts it!
+        assert_eq!(internet_checksum(&syn_ack[14..34]), 0);
     }
 }

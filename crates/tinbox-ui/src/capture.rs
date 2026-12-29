@@ -11,23 +11,33 @@ use eframe::egui;
 
 use crate::model::{ContainerTab, NavView};
 
-/// Named capture targets required for Stage 10 visual verification.
+/// Named capture targets required for live GUI visual verification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CaptureShot {
     Containers,
     ComposeSplit,
+    Network,
     SnapshotsPalette,
+    Settings,
 }
 
 impl CaptureShot {
-    pub const ALL: [Self; 3] = [Self::Containers, Self::ComposeSplit, Self::SnapshotsPalette];
+    pub const ALL: [Self; 5] = [
+        Self::Containers,
+        Self::ComposeSplit,
+        Self::Network,
+        Self::SnapshotsPalette,
+        Self::Settings,
+    ];
 
     #[must_use]
     pub const fn filename(self) -> &'static str {
         match self {
             Self::Containers => "gui_containers.png",
             Self::ComposeSplit => "gui_compose_split.png",
+            Self::Network => "gui_network.png",
             Self::SnapshotsPalette => "gui_snapshots_palette.png",
+            Self::Settings => "gui_settings.png",
         }
     }
 
@@ -36,7 +46,9 @@ impl CaptureShot {
         match self {
             Self::Containers => NavView::Containers,
             Self::ComposeSplit => NavView::Stacks,
+            Self::Network => NavView::Network,
             Self::SnapshotsPalette => NavView::Snapshots,
+            Self::Settings => NavView::Settings,
         }
     }
 

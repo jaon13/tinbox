@@ -39,7 +39,10 @@
 #define MAX_ENV        128
 #define MAX_CMDLINE    16384
 #define MAX_FILE_BUF   262144
-#define RELAY_BUF_SIZE 16384
+#define RELAY_BUF_SIZE 262144
+#define RELAY_STACK_FALLBACK_SIZE 16384
+#define RELAY_SOCK_BUF (1024 * 1024)
+#define RELAY_VSOCK_MAX_BUF (2 * 1024 * 1024)
 #define DEFAULT_MESH_VSOCK_PORT 19900U
 
 static volatile sig_atomic_t g_shutdown_requested = 0;
@@ -925,63 +928,191 @@ static ssize_t write_all(int fd, const uint8_t *buf, size_t len) {
     return (ssize_t)off;
 }
 
+static void tune_tcp_socket(int fd) {
+    int one = 1;
+    int sock_buf = RELAY_SOCK_BUF;
+    (void)setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &sock_buf, sizeof(sock_buf));
+    (void)setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &sock_buf, sizeof(sock_buf));
+}
+
+static void tune_vsock_socket(int fd) {
+    uint64_t max_b = RELAY_VSOCK_MAX_BUF;
+    uint64_t buf_b = RELAY_SOCK_BUF;
+    (void)setsockopt(fd, AF_VSOCK, SO_VM_SOCKETS_BUFFER_MAX_SIZE, &max_b, sizeof(max_b));
+    (void)setsockopt(fd, AF_VSOCK, SO_VM_SOCKETS_BUFFER_SIZE, &buf_b, sizeof(buf_b));
+}
+
+static void set_nonblocking_fd(int fd) {
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) {
+        (void)fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    }
+}
+
 static void relay_bidirectional(int fd_a, int fd_b) {
-    uint8_t buf[RELAY_BUF_SIZE];
-    bool open_a = true;
-    bool open_b = true;
+    uint8_t stack_ab[RELAY_STACK_FALLBACK_SIZE];
+    uint8_t stack_ba[RELAY_STACK_FALLBACK_SIZE];
+    uint8_t *heap_ab = malloc(RELAY_BUF_SIZE);
+    uint8_t *heap_ba = malloc(RELAY_BUF_SIZE);
+    uint8_t *buf_ab = (heap_ab != NULL) ? heap_ab : stack_ab;
+    uint8_t *buf_ba = (heap_ba != NULL) ? heap_ba : stack_ba;
+    size_t cap_ab = (heap_ab != NULL) ? RELAY_BUF_SIZE : sizeof(stack_ab);
+    size_t cap_ba = (heap_ba != NULL) ? RELAY_BUF_SIZE : sizeof(stack_ba);
 
-    while (open_a || open_b) {
+    set_nonblocking_fd(fd_a);
+    set_nonblocking_fd(fd_b);
+
+    size_t off_ab = 0, len_ab = 0;
+    size_t off_ba = 0, len_ba = 0;
+    bool eof_a = false, eof_b = false;
+    bool shut_b_wr = false, shut_a_wr = false;
+
+    while (!(eof_a && len_ab == 0 && eof_b && len_ba == 0)) {
         struct pollfd fds[2];
-        nfds_t nfds = 0;
-        int idx_a = -1;
-        int idx_b = -1;
-
-        if (open_a) {
-            idx_a = (int)nfds;
-            fds[nfds].fd = fd_a;
-            fds[nfds].events = POLLIN;
-            fds[nfds].revents = 0;
-            nfds++;
+        memset(fds, 0, sizeof(fds));
+        fds[0].fd = fd_a;
+        fds[1].fd = fd_b;
+        if (!eof_a && len_ab < cap_ab) {
+            fds[0].events |= POLLIN;
         }
-        if (open_b) {
-            idx_b = (int)nfds;
-            fds[nfds].fd = fd_b;
-            fds[nfds].events = POLLIN;
-            fds[nfds].revents = 0;
-            nfds++;
+        if (len_ba > 0) {
+            fds[0].events |= POLLOUT;
+        }
+        if (!eof_b && len_ba < cap_ba) {
+            fds[1].events |= POLLIN;
+        }
+        if (len_ab > 0) {
+            fds[1].events |= POLLOUT;
         }
 
-        int rc = poll(fds, nfds, -1);
+        if (fds[0].events == 0 && fds[1].events == 0) {
+            break;
+        }
+
+        int rc = poll(fds, 2, -1);
         if (rc < 0) {
             if (errno == EINTR) continue;
             break;
         }
 
-        if (idx_a >= 0 && (fds[idx_a].revents & (POLLIN | POLLHUP | POLLERR))) {
-            ssize_t n = read(fd_a, buf, sizeof(buf));
+        if ((fds[0].revents & POLLNVAL) || (fds[1].revents & POLLNVAL)) {
+            break;
+        }
+
+        /* Drain A -> buf_ab */
+        while (!eof_a && len_ab < cap_ab) {
+            if (len_ab == 0) {
+                off_ab = 0;
+            } else if (off_ab > 0 && off_ab + len_ab == cap_ab) {
+                memmove(buf_ab, buf_ab + off_ab, len_ab);
+                off_ab = 0;
+            }
+            size_t avail = cap_ab - (off_ab + len_ab);
+            if (avail == 0) {
+                break;
+            }
+            ssize_t n = read(fd_a, buf_ab + off_ab + len_ab, avail);
             if (n > 0) {
-                if (write_all(fd_b, buf, (size_t)n) < 0) {
-                    break;
-                }
-            } else if (n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN)) {
-                open_a = false;
-                (void)shutdown(fd_b, SHUT_WR);
+                len_ab += (size_t)n;
+            } else if (n == 0) {
+                eof_a = true;
+                break;
+            } else if (errno == EINTR) {
+                continue;
+            } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            } else {
+                eof_a = true;
+                break;
             }
         }
 
-        if (idx_b >= 0 && (fds[idx_b].revents & (POLLIN | POLLHUP | POLLERR))) {
-            ssize_t n = read(fd_b, buf, sizeof(buf));
+        /* Flush buf_ab -> B */
+        while (len_ab > 0) {
+            ssize_t n = write(fd_b, buf_ab + off_ab, len_ab);
             if (n > 0) {
-                if (write_all(fd_a, buf, (size_t)n) < 0) {
-                    break;
+                off_ab += (size_t)n;
+                len_ab -= (size_t)n;
+                if (len_ab == 0) {
+                    off_ab = 0;
                 }
-            } else if (n == 0 || (n < 0 && errno != EINTR && errno != EAGAIN)) {
-                open_b = false;
-                (void)shutdown(fd_a, SHUT_WR);
+            } else if (n < 0 && errno == EINTR) {
+                continue;
+            } else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                break;
+            } else {
+                len_ab = 0;
+                off_ab = 0;
+                eof_a = true;
+                eof_b = true;
+                break;
             }
+        }
+
+        if (eof_a && len_ab == 0 && !shut_b_wr) {
+            (void)shutdown(fd_b, SHUT_WR);
+            shut_b_wr = true;
+        }
+
+        /* Drain B -> buf_ba */
+        while (!eof_b && len_ba < cap_ba) {
+            if (len_ba == 0) {
+                off_ba = 0;
+            } else if (off_ba > 0 && off_ba + len_ba == cap_ba) {
+                memmove(buf_ba, buf_ba + off_ba, len_ba);
+                off_ba = 0;
+            }
+            size_t avail = cap_ba - (off_ba + len_ba);
+            if (avail == 0) {
+                break;
+            }
+            ssize_t n = read(fd_b, buf_ba + off_ba + len_ba, avail);
+            if (n > 0) {
+                len_ba += (size_t)n;
+            } else if (n == 0) {
+                eof_b = true;
+                break;
+            } else if (errno == EINTR) {
+                continue;
+            } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            } else {
+                eof_b = true;
+                break;
+            }
+        }
+
+        /* Flush buf_ba -> A */
+        while (len_ba > 0) {
+            ssize_t n = write(fd_a, buf_ba + off_ba, len_ba);
+            if (n > 0) {
+                off_ba += (size_t)n;
+                len_ba -= (size_t)n;
+                if (len_ba == 0) {
+                    off_ba = 0;
+                }
+            } else if (n < 0 && errno == EINTR) {
+                continue;
+            } else if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+                break;
+            } else {
+                len_ba = 0;
+                off_ba = 0;
+                eof_a = true;
+                eof_b = true;
+                break;
+            }
+        }
+
+        if (eof_b && len_ba == 0 && !shut_a_wr) {
+            (void)shutdown(fd_a, SHUT_WR);
+            shut_a_wr = true;
         }
     }
 
+    free(heap_ab);
+    free(heap_ba);
     close(fd_a);
     close(fd_b);
 }
@@ -1003,6 +1134,8 @@ static void run_vsock_forwarder(uint16_t port) {
     addr.svm_family = AF_VSOCK;
     addr.svm_cid = VMADDR_CID_ANY;
     addr.svm_port = port;
+
+    tune_vsock_socket(srv);
 
     if (bind(srv, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         fprintf(stderr, "[WHPX-CTR-INIT] vsock bind(port=%u) failed: %s\n",
@@ -1029,11 +1162,13 @@ static void run_vsock_forwarder(uint16_t port) {
         pid_t rpid = fork();
         if (rpid == 0) {
             close(srv);
+            tune_vsock_socket(cli);
             int tcp = socket(AF_INET, SOCK_STREAM, 0);
             if (tcp < 0) {
                 close(cli);
                 _exit(1);
             }
+            tune_tcp_socket(tcp);
             struct sockaddr_in dst;
             memset(&dst, 0, sizeof(dst));
             dst.sin_family = AF_INET;
@@ -1165,12 +1300,13 @@ static void run_mesh_out_forwarder(const struct mesh_out_spec *spec, uint32_t vs
         pid_t rpid = fork();
         if (rpid == 0) {
             close(srv);
-            (void)setsockopt(cli, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+            tune_tcp_socket(cli);
             int vs = socket(AF_VSOCK, SOCK_STREAM, 0);
             if (vs < 0) {
                 close(cli);
                 _exit(1);
             }
+            tune_vsock_socket(vs);
             struct sockaddr_vm vaddr;
             memset(&vaddr, 0, sizeof(vaddr));
             vaddr.svm_family = AF_VSOCK;

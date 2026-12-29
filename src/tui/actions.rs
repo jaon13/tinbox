@@ -293,5 +293,6 @@ fn build_restart_spec(meta: &ContainerMeta) -> DetachedLaunchSpec {
         erofs_path: PathBuf::from(&meta.erofs_path),
         openvmm_bin: meta.openvmm_bin.as_deref().map(PathBuf::from),
         timeout_ms: meta.timeout_ms,
+        restart_policy: meta.restart_policy.clone(),
     }
 }

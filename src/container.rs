@@ -454,6 +454,12 @@ pub struct ContainerMeta {
     pub finished_at_unix_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub exit_code: Option<i32>,
+    #[serde(default = "default_restart_policy")]
+    pub restart_policy: String,
+    #[serde(default)]
+    pub restart_count: u32,
+    #[serde(default)]
+    pub manually_stopped: bool,
     pub port_forwards: Vec<StoredPortForward>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mesh_port_forwards: Vec<StoredPortForward>,
@@ -518,6 +524,25 @@ pub struct DetachedLaunchSpec {
     pub erofs_path: PathBuf,
     pub openvmm_bin: Option<PathBuf>,
     pub timeout_ms: u64,
+    pub restart_policy: String,
+}
+
+fn default_restart_policy() -> String {
+    "no".to_owned()
+}
+
+/// Resolves the supervisor binary, preferring a sibling `tinbox.exe` next to `current_exe()`
+/// so GUI launches from `tinbox-ui.exe` spawn lightweight `tinbox.exe __supervise <id>`.
+fn resolve_supervisor_exe() -> Result<PathBuf, String> {
+    let current_exe = std::env::current_exe()
+        .map_err(|e| format!("Failed to locate current tinbox executable: {e}"))?;
+    if let Some(dir) = current_exe.parent() {
+        let sibling = dir.join("tinbox.exe");
+        if sibling.is_file() {
+            return Ok(sibling);
+        }
+    }
+    Ok(current_exe)
 }
 
 /// Manages `.cache/containers/<id>/` directories.
@@ -539,6 +564,15 @@ impl ContainerStore {
     #[must_use]
     pub fn new(root: PathBuf) -> Self {
         Self { root }
+    }
+
+    /// Derives the engine root directory from `<engine_root>/.cache/containers`.
+    #[must_use]
+    pub fn engine_root(&self) -> &Path {
+        self.root
+            .parent()
+            .and_then(Path::parent)
+            .unwrap_or(&self.root)
     }
 
     /// Directory path for container `id`.
@@ -782,8 +816,8 @@ fn generate_exec_token(container_id: &str) -> String {
     out
 }
 
-/// Creates container metadata and spawns a detached background supervisor (`tinbox __supervise <id>`).
-pub fn start_detached_container(
+/// Creates container metadata (`status: "created"`) and an empty console log without starting the VM.
+pub fn create_container(
     store: &ContainerStore,
     spec: DetachedLaunchSpec,
 ) -> Result<ContainerMeta, String> {
@@ -801,6 +835,8 @@ pub fn start_detached_container(
         }
         None => format!("ctr-{}", &id[..8]),
     };
+
+    let restart_policy = crate::restart::RestartPolicy::parse(&spec.restart_policy)?.as_str();
 
     let mut avoid_ports: Vec<u16> = spec.port_forwards.iter().map(|r| r.host_port).collect();
     avoid_ports.extend(spec.mesh_port_forwards.iter().map(|r| r.host_port));
@@ -845,6 +881,9 @@ pub fn start_detached_container(
         started_at_unix_ms: None,
         finished_at_unix_ms: None,
         exit_code: None,
+        restart_policy,
+        restart_count: 0,
+        manually_stopped: false,
         port_forwards: spec
             .port_forwards
             .iter()
@@ -887,11 +926,52 @@ pub fn start_detached_container(
     let log_path = store.log_path(&id);
     File::create(&log_path)
         .map_err(|e| format!("Failed to create console log '{}': {e}", log_path.display()))?;
+    Ok(meta)
+}
 
-    let current_exe = std::env::current_exe()
-        .map_err(|e| format!("Failed to locate current tinbox executable: {e}"))?;
+/// Starts (or restarts) an existing container via a detached `tinbox.exe __supervise <id>` process.
+pub fn start_existing_container(
+    store: &ContainerStore,
+    query: &str,
+    is_auto_restart: bool,
+) -> Result<ContainerMeta, String> {
+    let mut meta = store.resolve(query)?;
+    if meta.status == "running" && meta.pid.is_some_and(is_pid_alive) {
+        return Ok(meta);
+    }
 
-    let sup_pid = spawn_detached_supervisor_no_inherit(&current_exe, &id)?;
+    let flag_path = store.stop_flag_path(&meta.id);
+    if flag_path.exists() {
+        fs::remove_file(&flag_path).map_err(|e| {
+            format!(
+                "Failed to clear stale stop.flag '{}': {e}",
+                flag_path.display()
+            )
+        })?;
+    }
+
+    meta.manually_stopped = false;
+    meta.finished_at_unix_ms = None;
+    meta.exit_code = None;
+    meta.error = None;
+    meta.pid = None;
+    meta.child_pid = None;
+    meta.status = "created".to_owned();
+    if is_auto_restart {
+        meta.restart_count = meta.restart_count.saturating_add(1);
+    }
+    store.save_meta(&meta)?;
+
+    let log_path = store.log_path(&meta.id);
+    if !log_path.exists() {
+        File::create(&log_path)
+            .map_err(|e| format!("Failed to create console log '{}': {e}", log_path.display()))?;
+    }
+
+    let supervisor_exe = resolve_supervisor_exe()?;
+    let id = meta.id.clone();
+    let sup_pid = spawn_detached_supervisor_no_inherit(&supervisor_exe, &id)?;
+
     // Wait briefly for supervisor to claim `running` state so `tinbox ps` immediately sees it.
     let wait_deadline = Instant::now() + Duration::from_secs(3);
     loop {
@@ -919,6 +999,15 @@ pub fn start_detached_container(
         }
     }
     Ok(fallback)
+}
+
+/// Creates container metadata and spawns a detached background supervisor (`tinbox __supervise <id>`).
+pub fn start_detached_container(
+    store: &ContainerStore,
+    spec: DetachedLaunchSpec,
+) -> Result<ContainerMeta, String> {
+    let meta = create_container(store, spec)?;
+    start_existing_container(store, &meta.id, false)
 }
 
 fn encode_hex_bytes(bytes: &[u8]) -> String {
@@ -1052,6 +1141,9 @@ pub fn run_supervisor(store: &ContainerStore, id: &str) -> Result<(), String> {
             cfg.console_log_path = Some(log_path);
             cfg.stop_flag = Some(Arc::clone(&stop_flag));
             cfg.timeout_ms = meta.timeout_ms;
+            let net_tuning = crate::settings::load_settings(store.engine_root())
+                .net_tuning
+                .with_env_overrides();
             cfg.extra_cmdline_tokens = extra_tokens;
             cfg.port_forwards = port_forwards;
             cfg.fs_mounts = fs_mounts;
@@ -1059,6 +1151,7 @@ pub fn run_supervisor(store: &ContainerStore, id: &str) -> Result<(), String> {
             cfg.enable_net = meta.enable_net || !meta.mesh_tcp_routes.is_empty();
             cfg.mesh_dns = build_mesh_dns_table(&meta.mesh_hosts);
             cfg.mesh_tcp_routes = build_mesh_tcp_routes(&meta.mesh_tcp_routes);
+            cfg.net_tuning = net_tuning;
             match run_microvm(&cfg, Vec::new()) {
                 Ok(rep) => (rep.guest_exit_code, rep.stop_reason, rep.error, false),
                 Err(err) => (None, "Error".to_owned(), Some(err), false),
@@ -1070,19 +1163,31 @@ pub fn run_supervisor(store: &ContainerStore, id: &str) -> Result<(), String> {
                 .as_deref()
                 .map(PathBuf::from)
                 .ok_or_else(|| "Missing openvmm_bin in container meta.json".to_owned())?;
+            let net_tuning = crate::settings::load_settings(store.engine_root())
+                .net_tuning
+                .with_env_overrides();
             let mesh_route_map = build_mesh_tcp_routes(&meta.mesh_tcp_routes);
+            let relay_buf_size = crate::mesh::DEFAULT_MESH_RELAY_BUF;
+            let need_vsock_base = !mesh_route_map.is_empty()
+                || (net_tuning.openvmm_vsock_fwd && !port_forwards.is_empty());
             let mut mesh_relay: Option<OpenVmmMeshRelay> = None;
-            let vsock_base_path = if !mesh_route_map.is_empty() {
+            let vsock_base_path = if need_vsock_base {
                 let base = std::env::temp_dir().join(format!("whpx_m_{}", meta.id));
-                let relay =
-                    OpenVmmMeshRelay::start(&base, DEFAULT_MESH_VSOCK_PORT, mesh_route_map)?;
-                mesh_relay = Some(relay);
-                extra_tokens.push(format!("whpx.mesh_vsock_port={DEFAULT_MESH_VSOCK_PORT}"));
-                for route in &meta.mesh_tcp_routes {
-                    extra_tokens.push(format!(
-                        "whpx.mesh_out={}:{}",
-                        route.virtual_ip, route.service_port
-                    ));
+                if !mesh_route_map.is_empty() {
+                    let relay = OpenVmmMeshRelay::start_with_buf(
+                        &base,
+                        DEFAULT_MESH_VSOCK_PORT,
+                        mesh_route_map,
+                        relay_buf_size,
+                    )?;
+                    mesh_relay = Some(relay);
+                    extra_tokens.push(format!("whpx.mesh_vsock_port={DEFAULT_MESH_VSOCK_PORT}"));
+                    for route in &meta.mesh_tcp_routes {
+                        extra_tokens.push(format!(
+                            "whpx.mesh_out={}:{}",
+                            route.virtual_ip, route.service_port
+                        ));
+                    }
                 }
                 Some(base)
             } else {
@@ -1101,6 +1206,8 @@ pub fn run_supervisor(store: &ContainerStore, id: &str) -> Result<(), String> {
                 export_tar_mount: None,
                 port_forwards,
                 enable_net: meta.enable_net || !meta.mesh_port_forwards.is_empty(),
+                net_mode: net_tuning.openvmm_net_mode,
+                use_vsock_port_forwards: net_tuning.openvmm_vsock_fwd,
                 vsock_base_path,
                 stream_console: false,
                 interactive: false,
@@ -1258,6 +1365,11 @@ pub fn stop_container(
     let initially_alive =
         meta.pid.is_some_and(is_pid_alive) || meta.child_pid.is_some_and(is_pid_alive);
     if initially_alive {
+        // Persist manual stop intent early so a concurrent restart watchdog will not respawn it.
+        meta.manually_stopped = true;
+        if let Err(err) = store.save_meta(&meta) {
+            eprintln!("Warning: failed persisting manually_stopped flag: {err}");
+        }
         // Step 1: Authenticated in-guest SHUTDOWN command over loopback exec port.
         let mut exited = false;
         if let (Some(ehp), Some(token)) = (meta.exec_host_port, meta.exec_token.as_deref()) {
@@ -1320,6 +1432,7 @@ pub fn stop_container(
     let stop_ms = t0.elapsed().as_secs_f64() * 1000.0;
 
     meta.status = "stopped".to_owned();
+    meta.manually_stopped = true;
     if meta.finished_at_unix_ms.is_none() {
         meta.finished_at_unix_ms = Some(now_unix_ms());
     }
@@ -1477,6 +1590,9 @@ mod tests {
             started_at_unix_ms: Some(1001),
             finished_at_unix_ms: Some(1050),
             exit_code: Some(0),
+            restart_policy: "no".to_owned(),
+            restart_count: 0,
+            manually_stopped: false,
             port_forwards: Vec::new(),
             mesh_port_forwards: Vec::new(),
             mesh_hosts: Vec::new(),
@@ -1518,6 +1634,83 @@ mod tests {
 
         remove_container(&store, "alpha", false).unwrap();
         assert!(store.list_reconciled().unwrap().is_empty());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn create_container_and_stop_persist_restart_metadata() {
+        let root = std::env::temp_dir().join(format!(
+            "tinbox_create_stop_test_{}_{}",
+            std::process::id(),
+            now_unix_ms()
+        ));
+        let store = ContainerStore::new(root.clone());
+
+        let spec = DetachedLaunchSpec {
+            name: Some("svc-restart".to_owned()),
+            image: "alpine:latest".to_owned(),
+            backend: VmmBackend::Whpx,
+            cpus: 1,
+            memory_mib: 256,
+            port_forwards: Vec::new(),
+            mesh_port_forwards: Vec::new(),
+            mesh_hosts: Vec::new(),
+            mesh_tcp_routes: Vec::new(),
+            fs_mounts: Vec::new(),
+            block_volumes: Vec::new(),
+            env: Vec::new(),
+            workdir: None,
+            user: None,
+            auto_remove: false,
+            enable_net: false,
+            cmd: Vec::new(),
+            kernel_path: PathBuf::from("k"),
+            erofs_path: PathBuf::from("e"),
+            openvmm_bin: None,
+            timeout_ms: 0,
+            restart_policy: "unless-stopped".to_owned(),
+        };
+
+        let created = create_container(&store, spec.clone()).unwrap();
+        assert_eq!(created.status, "created");
+        assert_eq!(created.restart_policy, "unless-stopped");
+        assert_eq!(created.restart_count, 0);
+        assert!(!created.manually_stopped);
+        assert!(store.log_path(&created.id).is_file());
+
+        // Duplicate name rejected.
+        assert!(create_container(&store, spec).is_err());
+
+        // stop_container records manually_stopped = true.
+        let stopped = stop_container(&store, &created.id, 1).unwrap();
+        assert_eq!(stopped.status, "stopped");
+        assert!(stopped.manually_stopped);
+        let reloaded = store.load_meta(&created.id).unwrap();
+        assert!(reloaded.manually_stopped);
+        assert_eq!(reloaded.restart_policy, "unless-stopped");
+
+        // Legacy JSON without restart fields deserializes with defaults.
+        let legacy_json = serde_json::json!({
+            "id": "deadbeef0001",
+            "name": "legacy",
+            "image": "alpine:latest",
+            "backend": "whpx",
+            "cpus": 1,
+            "memory_mib": 256,
+            "status": "stopped",
+            "created_at_unix_ms": 1,
+            "port_forwards": [],
+            "enable_net": false,
+            "cmd": [],
+            "kernel_path": "k",
+            "erofs_path": "e",
+            "timeout_ms": 0
+        });
+        let legacy: ContainerMeta = serde_json::from_value(legacy_json).unwrap();
+        assert_eq!(legacy.restart_policy, "no");
+        assert_eq!(legacy.restart_count, 0);
+        assert!(!legacy.manually_stopped);
+
         fs::remove_dir_all(&root).unwrap();
     }
 }

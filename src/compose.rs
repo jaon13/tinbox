@@ -22,6 +22,7 @@ use crate::container::{
 use crate::kernel::resolve_kernel_path;
 use crate::mesh::{MeshHostMapping, MeshTcpRoute};
 use crate::oci::store::ImageStore;
+use crate::restart::RestartPolicy;
 use crate::virtio::fs::FsCacheMode;
 use crate::virtio::vsock::PortForwardRule;
 use crate::vmm::openvmm_backend::resolve_openvmm_bin;
@@ -30,7 +31,7 @@ use crate::vmm::VmmBackend;
 use crate::volume::{BlockVolumeMount, VolumeStore};
 
 /// Parsed service definition from a `compose.yaml` file.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComposeService {
     pub name: String,
     pub image: String,
@@ -45,6 +46,28 @@ pub struct ComposeService {
     pub memory_mib: Option<u64>,
     pub backend: Option<VmmBackend>,
     pub enable_net: bool,
+    pub restart: String,
+}
+
+impl Default for ComposeService {
+    fn default() -> Self {
+        Self {
+            name: String::new(),
+            image: String::new(),
+            command: Vec::new(),
+            ports: Vec::new(),
+            expose: Vec::new(),
+            depends_on: Vec::new(),
+            volumes: Vec::new(),
+            environment: Vec::new(),
+            working_dir: None,
+            cpus: None,
+            memory_mib: None,
+            backend: None,
+            enable_net: false,
+            restart: "no".to_owned(),
+        }
+    }
 }
 
 /// Parsed `compose.yaml` document.
@@ -517,6 +540,12 @@ fn apply_service_field(
         "net" | "x-net" => {
             let cleaned = unquote_yaml_scalar(val).to_ascii_lowercase();
             svc.enable_net = matches!(cleaned.as_str(), "true" | "1" | "yes");
+        }
+        "restart" => {
+            let cleaned = unquote_yaml_scalar(val);
+            let policy = RestartPolicy::parse(&cleaned)
+                .map_err(|e| format!("Invalid restart policy in service '{}': {e}", svc.name))?;
+            svc.restart = policy.as_str();
         }
         _ => {}
     }
@@ -1088,6 +1117,7 @@ pub fn compose_up(
             erofs_path: PathBuf::from(&rec.erofs_path),
             openvmm_bin,
             timeout_ms: 0,
+            restart_policy: svc.restart.clone(),
         };
 
         let meta = match start_detached_container(&ctr_store, spec) {
@@ -1437,5 +1467,42 @@ services:
         let parsed2 = parse_compose_yaml(missing_yaml, Path::new(".")).unwrap();
         let err2 = topo_sort_services(&parsed2.services).unwrap_err();
         assert!(err2.contains("unknown service"));
+    }
+
+    #[test]
+    fn parses_restart_policies_and_rejects_invalid_values() {
+        let yaml = r#"
+services:
+  web:
+    image: alpine:latest
+    restart: unless-stopped
+  worker:
+    image: alpine:latest
+    restart: on-failure:3
+  batch:
+    image: alpine:latest
+"#;
+        let parsed = parse_compose_yaml(yaml, Path::new(".")).unwrap();
+        assert_eq!(parsed.services["web"].restart, "unless-stopped");
+        assert_eq!(parsed.services["worker"].restart, "on-failure:3");
+        assert_eq!(parsed.services["batch"].restart, "no");
+
+        let bad_yaml = r#"
+services:
+  web:
+    image: alpine:latest
+    restart: never-ever
+"#;
+        let err = parse_compose_yaml(bad_yaml, Path::new(".")).unwrap_err();
+        assert!(err.contains("Invalid restart policy"));
+
+        let bad_neg = r#"
+services:
+  web:
+    image: alpine:latest
+    restart: on-failure:-2
+"#;
+        let err2 = parse_compose_yaml(bad_neg, Path::new(".")).unwrap_err();
+        assert!(err2.contains("Invalid restart policy"));
     }
 }

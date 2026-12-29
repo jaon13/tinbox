@@ -13,6 +13,10 @@ use tinbox::container::{
 use tinbox::exec::{exec_in_container, ExecOptions};
 use tinbox::kernel::kernel_status;
 use tinbox::oci::store::ImageStore;
+use tinbox::remote_docker::{
+    fetch_remote_snapshot, test_remote_host, RemoteDockerSnapshot, RemoteHostProbe,
+};
+use tinbox::settings::RemoteHostConfig;
 use tinbox::tui::types::sanitize_log_text;
 use tinbox::vmm::openvmm_backend::resolve_openvmm_bin;
 use tinbox::vmm::openvmm_snapshot::{
@@ -42,6 +46,14 @@ pub enum WorkerEvent {
     },
     SnapshotRestored {
         report: Box<Result<SnapshotRestoreReport, String>>,
+    },
+    RemoteHostTested {
+        name: String,
+        result: Result<RemoteHostProbe, String>,
+    },
+    RemoteSnapshotLoaded {
+        name: String,
+        result: Result<RemoteDockerSnapshot, String>,
     },
 }
 
@@ -282,6 +294,11 @@ pub fn launch_detached_via_cli(
         args.push("-w".to_owned());
         args.push(form.workdir.trim().to_owned());
     }
+    let restart = form.restart_policy.trim();
+    if !restart.is_empty() && !restart.eq_ignore_ascii_case("no") {
+        args.push("--restart".to_owned());
+        args.push(restart.to_owned());
+    }
     args.push(form.image.trim().to_owned());
     if !form.cmd.trim().is_empty() {
         args.push("--".to_owned());
@@ -290,7 +307,7 @@ pub fn launch_detached_via_cli(
         args.push(form.cmd.trim().to_owned());
     }
 
-    let out = Command::new(&cli)
+    let out = hidden_command(&cli)
         .current_dir(engine_root)
         .args(&args)
         .output()
@@ -308,6 +325,17 @@ pub fn launch_detached_via_cli(
     Ok(format!("Started container {id}"))
 }
 
+fn hidden_command(program: &Path) -> Command {
+    let mut cmd = Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// Deploys a Compose stack via sibling `tinbox.exe compose up`.
 pub fn deploy_compose_via_cli(
     engine_root: &Path,
@@ -318,7 +346,7 @@ pub fn deploy_compose_via_cli(
     if !cli.is_file() {
         return Err(format!("tinbox.exe not found at '{}'", cli.display()));
     }
-    let out = Command::new(&cli)
+    let out = hidden_command(&cli)
         .current_dir(engine_root)
         .args([
             "compose",
@@ -387,4 +415,28 @@ pub fn run_exec_command(
     };
     let out = exec_in_container(&opts)?;
     Ok((sanitize_log_text(&out.output), out.exit_code, out.rtt_ms))
+}
+
+/// Probes SSH + Docker version on a remote host in the background.
+pub fn action_test_remote_host(worker: &AsyncWorker, cfg: RemoteHostConfig) {
+    let tx = worker.sender();
+    let name = cfg.name.clone();
+    thread::spawn(move || {
+        let result = test_remote_host(&cfg);
+        if let Err(err) = tx.send(WorkerEvent::RemoteHostTested { name, result }) {
+            eprintln!("GUI worker channel closed: {err}");
+        }
+    });
+}
+
+/// Fetches a read-only remote Docker snapshot over SSH in the background.
+pub fn action_fetch_remote_snapshot(worker: &AsyncWorker, cfg: RemoteHostConfig) {
+    let tx = worker.sender();
+    let name = cfg.name.clone();
+    thread::spawn(move || {
+        let result = fetch_remote_snapshot(&cfg);
+        if let Err(err) = tx.send(WorkerEvent::RemoteSnapshotLoaded { name, result }) {
+            eprintln!("GUI worker channel closed: {err}");
+        }
+    });
 }

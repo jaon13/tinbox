@@ -45,9 +45,17 @@ pub struct SplitVirtqueue {
 
 impl Default for SplitVirtqueue {
     fn default() -> Self {
+        Self::with_max_size(DEFAULT_QUEUE_MAX)
+    }
+}
+
+impl SplitVirtqueue {
+    /// Creates a split virtqueue with a custom maximum queue depth.
+    #[must_use]
+    pub fn with_max_size(max_size: u16) -> Self {
         Self {
-            max_size: DEFAULT_QUEUE_MAX,
-            size: DEFAULT_QUEUE_MAX,
+            max_size,
+            size: max_size,
             ready: false,
             desc_addr: 0,
             avail_addr: 0,
@@ -56,9 +64,7 @@ impl Default for SplitVirtqueue {
             used_idx: 0,
         }
     }
-}
 
-impl SplitVirtqueue {
     /// Resets queue addresses, readiness, and ring indices.
     pub fn reset(&mut self) {
         self.size = self.max_size;
@@ -70,8 +76,13 @@ impl SplitVirtqueue {
         self.used_idx = 0;
     }
 
-    /// Pops the next available descriptor chain from guest RAM, if any.
-    pub fn pop_avail(&mut self, ram: &PageBuffer) -> Result<Option<(u16, Vec<VirtDesc>)>, String> {
+    /// Pops the next available descriptor chain into `chain`, reusing its capacity without allocating.
+    pub fn pop_avail_into(
+        &mut self,
+        ram: &PageBuffer,
+        chain: &mut Vec<VirtDesc>,
+    ) -> Result<Option<u16>, String> {
+        chain.clear();
         if !self.ready || self.size == 0 {
             return Ok(None);
         }
@@ -84,7 +95,6 @@ impl SplitVirtqueue {
         let head = ram.read_u16_le(self.avail_addr as usize + 4 + ring_slot * 2)?;
         self.last_avail_idx = self.last_avail_idx.wrapping_add(1);
 
-        let mut chain = Vec::with_capacity(4);
         let mut idx = head;
         for _ in 0..self.size {
             if idx >= self.size {
@@ -101,7 +111,16 @@ impl SplitVirtqueue {
             }
             idx = next;
         }
-        Ok(Some((head, chain)))
+        Ok(Some(head))
+    }
+
+    /// Pops the next available descriptor chain from guest RAM, if any.
+    pub fn pop_avail(&mut self, ram: &PageBuffer) -> Result<Option<(u16, Vec<VirtDesc>)>, String> {
+        let mut chain = Vec::with_capacity(4);
+        match self.pop_avail_into(ram, &mut chain)? {
+            Some(head) => Ok(Some((head, chain))),
+            None => Ok(None),
+        }
     }
 
     /// Writes a completed descriptor chain into the guest used ring.
@@ -148,6 +167,17 @@ impl MmioTransport {
     /// Creates a VirtIO-MMIO v2 transport with `num_queues` split virtqueues.
     #[must_use]
     pub fn new(device_id: u32, device_features: u64, num_queues: usize) -> Self {
+        Self::with_queue_max(device_id, device_features, num_queues, DEFAULT_QUEUE_MAX)
+    }
+
+    /// Creates a VirtIO-MMIO v2 transport with a custom maximum queue depth.
+    #[must_use]
+    pub fn with_queue_max(
+        device_id: u32,
+        device_features: u64,
+        num_queues: usize,
+        max_size: u16,
+    ) -> Self {
         Self {
             device_id,
             device_features,
@@ -155,7 +185,7 @@ impl MmioTransport {
             driver_features_sel: 0,
             driver_features: [0; 2],
             queue_sel: 0,
-            queues: vec![SplitVirtqueue::default(); num_queues],
+            queues: vec![SplitVirtqueue::with_max_size(max_size); num_queues],
             interrupt_status: 0,
             status: 0,
             max_status_seen: 0,

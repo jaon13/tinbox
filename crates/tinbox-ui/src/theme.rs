@@ -92,32 +92,82 @@ pub fn apply_orbstack_theme(ctx: &egui::Context) {
     ctx.set_style(style);
 }
 
-/// Loads Windows Malgun Gothic (`C:\Windows\Fonts\malgun.ttf`) for crisp Korean/CJK glyphs
-/// and embeds Phosphor Icons Regular (`MIT`) as a vector icon fallback with zero tofu boxes.
-pub fn install_fonts(ctx: &egui::Context) -> bool {
+/// Loads Windows system Latin + active-language CJK fonts (`C:\Windows\Fonts\`) dynamically
+/// with zero binary bloat, plus embedded Phosphor Icons Regular (`MIT`).
+pub fn install_fonts(ctx: &egui::Context, lang_code: &str) -> bool {
     let mut fonts = FontDefinitions::default();
-
-    let kr_candidates = [
-        r"C:\Windows\Fonts\malgun.ttf",
-        r"C:\Windows\Fonts\NanumGothic.ttf",
-        r"C:\Windows\Fonts\gulim.ttc",
-    ];
-    let mut korean_loaded = false;
-    for candidate in kr_candidates {
-        let path = Path::new(candidate);
-        if let Ok(bytes) = fs::read(path) {
-            fonts.font_data.insert(
-                "kr_fallback".to_owned(),
-                Arc::new(FontData::from_owned(bytes)),
-            );
+    let mut push_font = |name: &str, path_str: &str| -> bool {
+        if let Ok(bytes) = fs::read(Path::new(path_str)) {
+            fonts
+                .font_data
+                .insert(name.to_owned(), Arc::new(FontData::from_owned(bytes)));
             if let Some(fam) = fonts.families.get_mut(&FontFamily::Proportional) {
-                fam.push("kr_fallback".to_owned());
+                fam.push(name.to_owned());
             }
             if let Some(fam) = fonts.families.get_mut(&FontFamily::Monospace) {
-                fam.push("kr_fallback".to_owned());
+                fam.push(name.to_owned());
             }
-            korean_loaded = true;
-            break;
+            true
+        } else {
+            false
+        }
+    };
+
+    // Load Segoe UI first for crisp Latin + Spanish diacritics (á é í ó ú ñ ¿ ¡).
+    let latin_ok = push_font("latin_sys", r"C:\Windows\Fonts\segoeui.ttf");
+
+    let cjk_groups: [&[&str]; 3] = match lang_code {
+        "ja" => [
+            &[
+                r"C:\Windows\Fonts\YuGothM.ttc",
+                r"C:\Windows\Fonts\YuGothR.ttc",
+                r"C:\Windows\Fonts\meiryo.ttc",
+                r"C:\Windows\Fonts\msgothic.ttc",
+            ],
+            &[
+                r"C:\Windows\Fonts\malgun.ttf",
+                r"C:\Windows\Fonts\gulim.ttc",
+            ],
+            &[r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simsun.ttc"],
+        ],
+        code if code.starts_with("zh") => [
+            &[
+                r"C:\Windows\Fonts\msyh.ttc",
+                r"C:\Windows\Fonts\simhei.ttf",
+                r"C:\Windows\Fonts\simsun.ttc",
+            ],
+            &[
+                r"C:\Windows\Fonts\malgun.ttf",
+                r"C:\Windows\Fonts\gulim.ttc",
+            ],
+            &[
+                r"C:\Windows\Fonts\YuGothM.ttc",
+                r"C:\Windows\Fonts\msgothic.ttc",
+            ],
+        ],
+        _ => [
+            &[
+                r"C:\Windows\Fonts\malgun.ttf",
+                r"C:\Windows\Fonts\NanumGothic.ttf",
+                r"C:\Windows\Fonts\gulim.ttc",
+            ],
+            &[
+                r"C:\Windows\Fonts\YuGothM.ttc",
+                r"C:\Windows\Fonts\msgothic.ttc",
+            ],
+            &[r"C:\Windows\Fonts\msyh.ttc", r"C:\Windows\Fonts\simsun.ttc"],
+        ],
+    };
+
+    let mut primary_cjk_ok = false;
+    for (gidx, group) in cjk_groups.iter().enumerate() {
+        for candidate in *group {
+            if push_font(&format!("cjk_sys_{gidx}"), candidate) {
+                if gidx == 0 {
+                    primary_cjk_ok = true;
+                }
+                break;
+            }
         }
     }
 
@@ -133,7 +183,11 @@ pub fn install_fonts(ctx: &egui::Context) -> bool {
     }
 
     ctx.set_fonts(fonts);
-    korean_loaded
+    if lang_code == "en" || lang_code == "es" {
+        latin_ok || primary_cjk_ok
+    } else {
+        primary_cjk_ok
+    }
 }
 
 /// Standard rounded card container frame with generous 14px padding and hairline stroke.
@@ -224,9 +278,7 @@ pub fn port_chip(ui: &mut Ui, host_port: u16, guest_port: u16) -> bool {
     .stroke(Stroke::new(1.0_f32, ACCENT_EMERALD.linear_multiply(0.5)))
     .corner_radius(CornerRadius::same(6));
     ui.add(btn)
-        .on_hover_text(format!(
-            "브라우저에서 열기: http://127.0.0.1:{host_port} (guest :{guest_port})"
-        ))
+        .on_hover_text(format!("http://127.0.0.1:{host_port} → :{guest_port}"))
         .clicked()
 }
 

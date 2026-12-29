@@ -1077,6 +1077,8 @@ fn run_step_in_microvm(
                 export_tar_mount: Some((stage_dir.clone(), "buildout".to_owned())),
                 port_forwards: Vec::new(),
                 enable_net: ctx.opts.enable_net,
+                net_mode: crate::settings::OpenVmmNetMode::Consomme,
+                use_vsock_port_forwards: false,
                 vsock_base_path: None,
                 stream_console: !ctx.opts.quiet,
                 interactive: false,

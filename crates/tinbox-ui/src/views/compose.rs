@@ -178,7 +178,8 @@ fn render_stack_toolbar(app: &mut WhpxGuiApp, ui: &mut Ui) {
 fn save_compose_file(app: &mut WhpxGuiApp) -> bool {
     let raw_path = app.stack_editor.compose_path.trim();
     if raw_path.is_empty() {
-        app.set_toast("compose.yaml 저장 경로를 입력하세요.", true);
+        let msg = app.i18n.t("stacks.path_required").to_owned();
+        app.set_toast(msg, true);
         return false;
     }
     let path = PathBuf::from(raw_path);
@@ -213,10 +214,13 @@ fn render_compose_editor_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
             ui.set_min_height(ui.available_height());
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!("{} compose.yaml Editor (편집기)", icons::SCROLL))
-                        .size(13.5)
-                        .strong()
-                        .color(TEXT_PRIMARY),
+                    RichText::new(
+                        app.i18n
+                            .tf("stacks.editor_title", &[("icon", icons::SCROLL)]),
+                    )
+                    .size(13.5)
+                    .strong()
+                    .color(TEXT_PRIMARY),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let lines = app.stack_editor.yaml_text.lines().count().max(1);
@@ -294,10 +298,10 @@ fn render_live_services_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
             ui.set_min_height(ui.available_height());
             ui.horizontal(|ui| {
                 ui.label(
-                    RichText::new(format!(
-                        "{} Live Services & Logs (실시간 서비스 상태)",
-                        icons::CHART_BAR
-                    ))
+                    RichText::new(
+                        app.i18n
+                            .tf("stacks.logs_title", &[("icon", icons::CHART_BAR)]),
+                    )
                     .size(13.5)
                     .strong()
                     .color(TEXT_PRIMARY),
@@ -380,10 +384,7 @@ fn render_live_services_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     ui.add_space(8.0);
                 }
             } else {
-                ui.label(
-                    RichText::new("배포된 스택을 선택하거나 Deploy 버튼으로 새 스택을 시작하세요.")
-                        .color(TEXT_MUTED),
-                );
+                ui.label(RichText::new(app.i18n.t("stacks.empty")).color(TEXT_MUTED));
                 ui.add_space(8.0);
             }
 
@@ -402,7 +403,7 @@ fn render_live_services_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     .show(ui, |ui| {
                         if app.stack_editor.logs_text.trim().is_empty() {
                             ui.label(
-                                RichText::new("(스택 로그가 아직 없습니다)")
+                                RichText::new(app.i18n.t("stacks.no_logs"))
                                     .size(11.5)
                                     .monospace()
                                     .color(TEXT_MUTED),

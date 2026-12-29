@@ -13,10 +13,15 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-use crate::vmm::openvmm_rpc::{RecvError, UnixListener, UnixStream};
+use crate::vmm::openvmm_rpc::{set_tcp_buffer_sizes, RecvError, UnixListener, UnixStream};
 
 /// Default guest->host AF_VSOCK port used by OpenVMM mesh outbound forwarders.
 pub const DEFAULT_MESH_VSOCK_PORT: u32 = 19900;
+
+/// Default relay chunk size (256 KiB) for OpenVMM mesh `AF_UNIX` <-> TCP forwarding.
+pub const DEFAULT_MESH_RELAY_BUF: usize = 262_144;
+
+const MESH_SOCK_BUF_BYTES: usize = 1_048_576;
 
 /// 6-byte all-zero `WARM` ping header sent once at guest boot to warm `virtio_vsock` rings
 /// and the host `AF_UNIX` relay before user traffic arrives.
@@ -157,7 +162,11 @@ pub fn openvmm_vsock_port_path(base_path: &Path, vsock_port: u32) -> PathBuf {
     PathBuf::from(format!("{}_{vsock_port}", base_path.display()))
 }
 
-fn handle_vsock_mesh_connection(unix_stream: UnixStream, routes: &HashMap<(Ipv4Addr, u16), u16>) {
+fn handle_vsock_mesh_connection(
+    unix_stream: UnixStream,
+    routes: &HashMap<(Ipv4Addr, u16), u16>,
+    buf_size: usize,
+) {
     if let Err(err) = unix_stream.set_read_timeout(Some(Duration::from_secs(3))) {
         eprintln!("mesh vsock relay timeout setup failed: {err}");
         return;
@@ -199,6 +208,8 @@ fn handle_vsock_mesh_connection(unix_stream: UnixStream, routes: &HashMap<(Ipv4A
     if let Err(err) = tcp_stream.set_nodelay(true) {
         eprintln!("mesh vsock relay TCP_NODELAY failed: {err}");
     }
+    unix_stream.set_buffer_sizes(MESH_SOCK_BUF_BYTES);
+    set_tcp_buffer_sizes(&tcp_stream, MESH_SOCK_BUF_BYTES);
     let Ok(mut tcp_reader) = tcp_stream.try_clone() else {
         return;
     };
@@ -208,7 +219,7 @@ fn handle_vsock_mesh_connection(unix_stream: UnixStream, routes: &HashMap<(Ipv4A
 
     // Thread 1: Host TCP -> Guest AF_UNIX vsock
     let t_to_guest = thread::spawn(move || {
-        let mut buf = [0u8; 16_384];
+        let mut buf = vec![0u8; buf_size];
         loop {
             match tcp_reader.read(&mut buf) {
                 Ok(0) => {
@@ -230,7 +241,7 @@ fn handle_vsock_mesh_connection(unix_stream: UnixStream, routes: &HashMap<(Ipv4A
     });
 
     // Current thread: Guest AF_UNIX vsock -> Host TCP
-    let mut buf = [0u8; 16_384];
+    let mut buf = vec![0u8; buf_size];
     loop {
         match unix_arc.recv_chunk(&mut buf) {
             Ok(0) | Err(RecvError::Wsa(_)) => {
@@ -261,12 +272,23 @@ pub struct OpenVmmMeshRelay {
 }
 
 impl OpenVmmMeshRelay {
-    /// Starts the `AF_UNIX` listener at `<base_path>_<vsock_port>`.
+    /// Starts the `AF_UNIX` listener at `<base_path>_<vsock_port>` with default 256 KiB relay buffer.
     pub fn start(
         base_path: &Path,
         vsock_port: u32,
         routes: HashMap<(Ipv4Addr, u16), u16>,
     ) -> Result<Self, String> {
+        Self::start_with_buf(base_path, vsock_port, routes, DEFAULT_MESH_RELAY_BUF)
+    }
+
+    /// Starts the `AF_UNIX` listener at `<base_path>_<vsock_port>` with a custom relay buffer size.
+    pub fn start_with_buf(
+        base_path: &Path,
+        vsock_port: u32,
+        routes: HashMap<(Ipv4Addr, u16), u16>,
+        buf_size: usize,
+    ) -> Result<Self, String> {
+        let relay_buf = buf_size.max(4_096);
         let port_socket_path = openvmm_vsock_port_path(base_path, vsock_port);
         let listener = UnixListener::bind(&port_socket_path)?;
         let stop_flag = Arc::new(AtomicBool::new(false));
@@ -283,7 +305,7 @@ impl OpenVmmMeshRelay {
                         }
                         let routes_c = Arc::clone(&routes_arc);
                         thread::spawn(move || {
-                            handle_vsock_mesh_connection(stream, &routes_c);
+                            handle_vsock_mesh_connection(stream, &routes_c, relay_buf);
                         });
                     }
                     Err(err) => {

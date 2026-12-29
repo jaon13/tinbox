@@ -14,18 +14,22 @@ use tinbox::vmm::VmmBackend;
 pub enum NavView {
     Containers,
     Stacks,
+    Network,
     Snapshots,
     Images,
     Kernels,
+    Settings,
 }
 
 impl NavView {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Containers,
         Self::Stacks,
+        Self::Network,
         Self::Snapshots,
         Self::Images,
         Self::Kernels,
+        Self::Settings,
     ];
 
     #[must_use]
@@ -33,31 +37,37 @@ impl NavView {
         match self {
             Self::Containers => crate::icons::CUBE,
             Self::Stacks => crate::icons::STACK,
+            Self::Network => crate::icons::GLOBE,
             Self::Snapshots => crate::icons::CAMERA,
             Self::Images => crate::icons::HARD_DRIVES,
             Self::Kernels => crate::icons::CPU,
+            Self::Settings => crate::icons::SLIDERS,
         }
     }
 
     #[must_use]
-    pub const fn title(self) -> &'static str {
+    pub const fn title_key(self) -> &'static str {
         match self {
-            Self::Containers => "Containers",
-            Self::Stacks => "Stacks (Compose)",
-            Self::Snapshots => "Snapshots",
-            Self::Images => "Images",
-            Self::Kernels => "Kernels",
+            Self::Containers => "nav.containers",
+            Self::Stacks => "nav.stacks",
+            Self::Network => "nav.network",
+            Self::Snapshots => "nav.snapshots",
+            Self::Images => "nav.images",
+            Self::Kernels => "nav.kernels",
+            Self::Settings => "nav.settings",
         }
     }
 
     #[must_use]
-    pub const fn subtitle_ko(self) -> &'static str {
+    pub const fn subtitle_key(self) -> &'static str {
         match self {
-            Self::Containers => "컨테이너",
-            Self::Stacks => "스택 컴포즈",
-            Self::Snapshots => "스냅샷 복원",
-            Self::Images => "EROFS 이미지",
-            Self::Kernels => "외부 커널",
+            Self::Containers => "nav.containers.sub",
+            Self::Stacks => "nav.stacks.sub",
+            Self::Network => "nav.network.sub",
+            Self::Snapshots => "nav.snapshots.sub",
+            Self::Images => "nav.images.sub",
+            Self::Kernels => "nav.kernels.sub",
+            Self::Settings => "nav.settings.sub",
         }
     }
 }
@@ -162,6 +172,7 @@ pub struct NewContainerForm {
     pub env: String,
     pub workdir: String,
     pub cmd: String,
+    pub restart_policy: String,
     pub enable_net: bool,
 }
 
@@ -179,6 +190,7 @@ impl Default for NewContainerForm {
             env: String::new(),
             workdir: String::new(),
             cmd: "/bin/sh -c \"while true; do sleep 5; done\"".to_owned(),
+            restart_policy: "no".to_owned(),
             enable_net: false,
         }
     }
@@ -356,42 +368,56 @@ pub fn fuzzy_score(query: &str, haystack: &str) -> Option<i32> {
 pub fn build_palette_items(snapshot: &EngineSnapshot, query: &str) -> Vec<PaletteItem> {
     let mut all = vec![
         PaletteItem {
-            title: "Containers 보기 (컨테이너 목록)".to_owned(),
+            title: "Containers".to_owned(),
             subtitle: "3-pane OrbStack container workspace".to_owned(),
             category: "Navigate",
             shortcut: "1",
             command: PaletteCommand::SwitchView(NavView::Containers),
         },
         PaletteItem {
-            title: "Stacks (Compose) 보기".to_owned(),
+            title: "Stacks (Compose)".to_owned(),
             subtitle: "Dockge-style compose.yaml editor & live services".to_owned(),
             category: "Navigate",
             shortcut: "2",
             command: PaletteCommand::SwitchView(NavView::Stacks),
         },
         PaletteItem {
-            title: "Snapshots 보기 (스냅샷 복원)".to_owned(),
-            subtitle: "OpenVMM instant snapshot save & restore (~33-46 ms)".to_owned(),
+            title: "Network".to_owned(),
+            subtitle: "External Host ports & internal Compose Mesh connections".to_owned(),
             category: "Navigate",
             shortcut: "3",
+            command: PaletteCommand::SwitchView(NavView::Network),
+        },
+        PaletteItem {
+            title: "Snapshots".to_owned(),
+            subtitle: "OpenVMM instant snapshot save & restore (~33-46 ms)".to_owned(),
+            category: "Navigate",
+            shortcut: "4",
             command: PaletteCommand::SwitchView(NavView::Snapshots),
         },
         PaletteItem {
-            title: "Images 보기 (EROFS 이미지)".to_owned(),
+            title: "Images".to_owned(),
             subtitle: "Pull OCI images, Build Dockerfile, inspect EROFS".to_owned(),
             category: "Navigate",
-            shortcut: "4",
+            shortcut: "5",
             command: PaletteCommand::SwitchView(NavView::Images),
         },
         PaletteItem {
-            title: "Kernels 보기 (외부 GPL-2.0 커널)".to_owned(),
+            title: "Kernels".to_owned(),
             subtitle: "ELF64 + SHA-256 + Ed25519 verification & fetch".to_owned(),
             category: "Navigate",
-            shortcut: "5",
+            shortcut: "6",
             command: PaletteCommand::SwitchView(NavView::Kernels),
         },
         PaletteItem {
-            title: "+ New Container (새 컨테이너 생성)".to_owned(),
+            title: "Settings".to_owned(),
+            subtitle: "Language, tray, startup, auto-restart & Docker pipe API".to_owned(),
+            category: "Navigate",
+            shortcut: "7",
+            command: PaletteCommand::SwitchView(NavView::Settings),
+        },
+        PaletteItem {
+            title: "+ New Container".to_owned(),
             subtitle: "Launch detached WHPX or OpenVMM microVM container".to_owned(),
             category: "Action",
             shortcut: "N",
@@ -412,7 +438,7 @@ pub fn build_palette_items(snapshot: &EngineSnapshot, query: &str) -> Vec<Palett
             command: PaletteCommand::PullAlpine,
         },
         PaletteItem {
-            title: "Refresh Engine State (새로고침)".to_owned(),
+            title: "Refresh Engine State".to_owned(),
             subtitle: "Reload .cache/containers, stacks, images, snapshots, kernels".to_owned(),
             category: "System",
             shortcut: "Ctrl+R",

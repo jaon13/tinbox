@@ -14,6 +14,7 @@ pub const STACK: &str = "\u{E466}";
 pub const CAMERA: &str = "\u{E10E}";
 pub const HARD_DRIVES: &str = "\u{E2A0}";
 pub const CPU: &str = "\u{E610}";
+pub const GLOBE: &str = "\u{E288}";
 
 // Action & toolbar icons
 pub const PLUS: &str = "\u{E3D4}";
@@ -51,6 +52,7 @@ const ALL_USED_ICONS: &[(&str, &str)] = &[
     ("CAMERA", CAMERA),
     ("HARD_DRIVES", HARD_DRIVES),
     ("CPU", CPU),
+    ("GLOBE", GLOBE),
     ("PLUS", PLUS),
     ("PLAY", PLAY),
     ("STOP", STOP),

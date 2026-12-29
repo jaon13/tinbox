@@ -16,6 +16,8 @@ const SOCK_STREAM: i32 = 1;
 const INVALID_SOCKET: usize = usize::MAX;
 const SOCKET_ERROR: i32 = -1;
 const SOL_SOCKET: i32 = 0xFFFF;
+const SO_SNDBUF: i32 = 0x1001;
+const SO_RCVBUF: i32 = 0x1002;
 const SO_SNDTIMEO: i32 = 0x1005;
 const SO_RCVTIMEO: i32 = 0x1006;
 const SD_SEND: i32 = 1;
@@ -144,6 +146,52 @@ fn set_socket_timeout(sock: usize, optname: i32, timeout: Option<Duration>) -> R
     Ok(())
 }
 
+fn set_socket_buf_size(sock: usize, optname: i32, bytes: usize) {
+    let val = bytes.clamp(4_096, i32::MAX as usize) as i32;
+    let raw = val.to_ne_bytes();
+    // SAFETY: `sock` is a valid WinSock handle and `raw` points to a valid 4-byte int buffer.
+    let _rc = unsafe { setsockopt(sock, SOL_SOCKET, optname, raw.as_ptr(), raw.len() as i32) };
+}
+
+/// Best-effort sets `SO_RCVBUF` and `SO_SNDBUF` on a Windows `TcpStream`.
+pub fn set_tcp_buffer_sizes(stream: &std::net::TcpStream, bytes: usize) {
+    use std::os::windows::io::AsRawSocket;
+    let sock = stream.as_raw_socket() as usize;
+    set_socket_buf_size(sock, SO_RCVBUF, bytes);
+    set_socket_buf_size(sock, SO_SNDBUF, bytes);
+}
+
+/// Waits up to `timeout` using WinSock `select()` until `stream` is readable (data, EOF, or error).
+///
+/// Returns `Ok(true)` if readable, `Ok(false)` on timeout, or `Err(wsa_error)` on socket error.
+pub fn wait_tcp_readable(stream: &std::net::TcpStream, timeout: Duration) -> Result<bool, i32> {
+    use std::os::windows::io::AsRawSocket;
+    let sock = stream.as_raw_socket() as usize;
+    let mut readfds = FdSet {
+        fd_count: 1,
+        fd_array: [0usize; 64],
+    };
+    readfds.fd_array[0] = sock;
+    let tv = TimeVal {
+        tv_sec: timeout.as_secs().min(i32::MAX as u64) as i32,
+        tv_usec: timeout.subsec_micros() as i32,
+    };
+    // SAFETY: `readfds` holds one valid borrowed socket handle and `tv` is a valid `TimeVal`.
+    let rc = unsafe {
+        select(
+            0,
+            &mut readfds,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &tv,
+        )
+    };
+    if rc == SOCKET_ERROR {
+        return Err(wsa_last_error());
+    }
+    Ok(rc > 0)
+}
+
 /// RAII wrapper around a connected Windows `AF_UNIX` stream socket.
 #[derive(Debug)]
 pub struct UnixStream {
@@ -184,6 +232,12 @@ impl UnixStream {
     /// Sets the socket send timeout (`SO_SNDTIMEO`).
     pub fn set_write_timeout(&self, timeout: Option<Duration>) -> Result<(), String> {
         set_socket_timeout(self.sock, SO_SNDTIMEO, timeout)
+    }
+
+    /// Best-effort sets `SO_RCVBUF` and `SO_SNDBUF` on this `AF_UNIX` socket.
+    pub fn set_buffer_sizes(&self, bytes: usize) {
+        set_socket_buf_size(self.sock, SO_RCVBUF, bytes);
+        set_socket_buf_size(self.sock, SO_SNDBUF, bytes);
     }
 
     /// Writes the entire slice to the socket.

@@ -73,12 +73,7 @@ pub fn render_images_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
 
             let images = app.snapshot.images.clone();
             if images.is_empty() {
-                ui.label(
-                    RichText::new(
-                        "로컬 EROFS 이미지가 없습니다. 위에서 alpine:latest 등을 Pull 하세요.",
-                    )
-                    .color(TEXT_MUTED),
-                );
+                ui.label(RichText::new(app.i18n.t("images.empty")).color(TEXT_MUTED));
                 return;
             }
 

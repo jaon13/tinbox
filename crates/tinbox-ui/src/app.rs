@@ -6,8 +6,12 @@ use std::time::{Duration, Instant};
 
 use eframe::egui::{self, Color32, CornerRadius, Frame, Margin, RichText, Stroke, Ui};
 use tinbox::container::ContainerMeta;
+use tinbox::settings::{load_settings, save_settings, RemoteHostConfig, TinboxSettings};
 
+use crate::autostart::set_autostart;
+use crate::background::BackgroundHost;
 use crate::capture::CaptureController;
+use crate::i18n::I18n;
 use crate::icons;
 use crate::model::{
     BuildImageForm, ContainerTab, EngineSnapshot, ExecTabState, KernelForm, NavView,
@@ -15,11 +19,11 @@ use crate::model::{
     StackEditorState, ToastMessage,
 };
 use crate::ops::{
-    action_build_image, action_fetch_kernel, action_pull_image, action_remove_container,
-    action_remove_image, action_restore_snapshot, action_save_snapshot, action_set_kernel,
-    action_stop_container, action_stop_stack, deploy_compose_via_cli, launch_detached_via_cli,
-    load_container_details, load_engine_snapshot, load_stack_logs, locate_cli_binary,
-    run_exec_command, AsyncWorker, WorkerEvent,
+    action_build_image, action_fetch_kernel, action_fetch_remote_snapshot, action_pull_image,
+    action_remove_container, action_remove_image, action_restore_snapshot, action_save_snapshot,
+    action_set_kernel, action_stop_container, action_stop_stack, action_test_remote_host,
+    deploy_compose_via_cli, launch_detached_via_cli, load_container_details, load_engine_snapshot,
+    load_stack_logs, locate_cli_binary, run_exec_command, AsyncWorker, WorkerEvent,
 };
 use crate::theme::{
     apply_orbstack_theme, icon_pill, install_fonts, status_dot, ACCENT_AMBER, ACCENT_AMBER_BG,
@@ -27,9 +31,12 @@ use crate::theme::{
     ACCENT_SKY_BG, BG_CARD, BG_CARD_SELECTED, BG_ELEVATED, BG_PANEL, BG_SIDEBAR, BG_WINDOW,
     BORDER_ACTIVE, BORDER_SUBTLE, TEXT_MUTED, TEXT_PRIMARY, TEXT_SECONDARY,
 };
+use crate::tray::{TrayController, TrayEvent, TrayStatus, TrayStrings};
 use crate::views::{
     compose::render_stacks_view, containers::render_containers_view, images::render_images_view,
-    kernels::render_kernels_view, modals::render_modals, snapshots::render_snapshots_view,
+    kernels::render_kernels_view, modals::render_modals, network::render_network_view,
+    network_model::NetworkViewState, settings::render_settings_view,
+    settings_remote::RemoteHostDraft, snapshots::render_snapshots_view,
 };
 use crate::win_shell::open_container_terminal;
 
@@ -58,11 +65,19 @@ pub struct WhpxGuiApp {
     pub build_image_form: BuildImageForm,
     pub kernel_form: KernelForm,
     pub stack_editor: StackEditorState,
+    pub network_view: NetworkViewState,
+    pub remote_host_draft: RemoteHostDraft,
     pub snapshot_view: SnapshotViewState,
     pub pull_image_input: String,
     pub palette: PaletteState,
     pub toast: Option<ToastMessage>,
     pub korean_font_loaded: bool,
+    pub i18n: I18n,
+    pub settings: TinboxSettings,
+    pub background: BackgroundHost,
+    pub tray: Option<TrayController>,
+    window_visible: bool,
+    allow_quit: bool,
     worker: AsyncWorker,
     last_refresh: Instant,
     capture: Option<CaptureController>,
@@ -70,16 +85,34 @@ pub struct WhpxGuiApp {
 }
 
 impl WhpxGuiApp {
-    /// Initializes theme, Korean fallback font, live `.cache/` store snapshot, and optional capture mode.
+    /// Initializes theme, Korean fallback font, live `.cache/` store snapshot, tray, and background host.
     #[must_use]
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         engine_root: PathBuf,
         capture_dir: Option<PathBuf>,
         smoke_idle_ms: Option<u64>,
+        start_minimized: bool,
+        lang_override: Option<String>,
     ) -> Self {
         apply_orbstack_theme(&cc.egui_ctx);
-        let korean_font_loaded = install_fonts(&cc.egui_ctx);
+        let settings = load_settings(&engine_root);
+        let initial_lang = lang_override.as_deref().unwrap_or(&settings.language);
+        let i18n = I18n::new(initial_lang);
+        let korean_font_loaded = install_fonts(&cc.egui_ctx, i18n.active_code());
+        let mut background = BackgroundHost::new(engine_root.clone());
+        background.apply_settings(&settings);
+        let tray = if capture_dir.is_none() {
+            match TrayController::start(cc.egui_ctx.clone()) {
+                Ok(ctrl) => Some(ctrl),
+                Err(err) => {
+                    eprintln!("System tray unavailable: {err}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
 
         let mut app = Self {
             engine_root,
@@ -94,11 +127,19 @@ impl WhpxGuiApp {
             build_image_form: BuildImageForm::default(),
             kernel_form: KernelForm::default(),
             stack_editor: StackEditorState::default(),
+            network_view: NetworkViewState::default(),
+            remote_host_draft: RemoteHostDraft::default(),
             snapshot_view: SnapshotViewState::with_defaults(),
             pull_image_input: "alpine:latest".to_owned(),
             palette: PaletteState::default(),
             toast: None,
             korean_font_loaded,
+            i18n,
+            settings,
+            background,
+            tray,
+            window_visible: !start_minimized,
+            allow_quit: false,
             worker: AsyncWorker::default(),
             last_refresh: Instant::now(),
             capture: capture_dir.map(CaptureController::new),
@@ -148,6 +189,136 @@ impl WhpxGuiApp {
             self.refresh_stack_logs();
         }
         self.last_refresh = Instant::now();
+        self.sync_tray_status();
+    }
+
+    pub fn set_language(&mut self, ctx: &egui::Context, setting: String) {
+        self.settings.language = setting.clone();
+        self.i18n.set_language(&setting);
+        self.korean_font_loaded = install_fonts(ctx, self.i18n.active_code());
+        self.sync_tray_status();
+        if let Err(err) = save_settings(&self.engine_root, &self.settings) {
+            self.set_toast(format!("Failed saving settings: {err}"), true);
+        }
+    }
+
+    pub fn sync_tray_status(&self) {
+        if let Some(tray) = &self.tray {
+            let bg = self.background.status_snapshot();
+            let running = self.snapshot.running_count();
+            let running_s = running.to_string();
+            let api_up = bg.primary_active || bg.compat_active;
+            let api_label = self.i18n.t(if api_up {
+                "tray.api_on"
+            } else {
+                "tray.api_off"
+            });
+            tray.update_status(TrayStatus {
+                running_count: running,
+                api_active: bg.primary_active,
+                compat_active: bg.compat_active,
+                strings: TrayStrings {
+                    open: self.i18n.t("tray.open").to_owned(),
+                    stop_all: self.i18n.t("tray.stop_all").to_owned(),
+                    quit: self.i18n.t("tray.quit").to_owned(),
+                    status_line: self
+                        .i18n
+                        .tf("tray.status", &[("count", &running_s), ("api", api_label)]),
+                    tooltip: self.i18n.tf("tray.tooltip", &[("count", &running_s)]),
+                },
+            });
+        }
+    }
+
+    pub fn apply_and_save_settings(&mut self, sync_autostart: bool) {
+        self.background.apply_settings(&self.settings);
+        self.sync_tray_status();
+        if sync_autostart {
+            if let Err(err) = set_autostart(
+                self.settings.start_with_windows,
+                self.settings.start_minimized,
+            ) {
+                self.set_toast(format!("Autostart registry error: {err}"), true);
+            }
+        }
+        if let Err(err) = save_settings(&self.engine_root, &self.settings) {
+            self.set_toast(format!("Failed saving settings: {err}"), true);
+        }
+    }
+
+    pub fn trigger_test_remote_host(&mut self, cfg: RemoteHostConfig) {
+        let entry = self
+            .network_view
+            .remote_cache
+            .entry(cfg.name.clone())
+            .or_default();
+        entry.loading = true;
+        entry.error = None;
+        self.set_toast(format!("Testing SSH host '{}'...", cfg.name), false);
+        action_test_remote_host(&self.worker, cfg);
+    }
+
+    pub fn trigger_refresh_remote_host(&mut self, cfg: RemoteHostConfig) {
+        let entry = self
+            .network_view
+            .remote_cache
+            .entry(cfg.name.clone())
+            .or_default();
+        entry.loading = true;
+        entry.error = None;
+        action_fetch_remote_snapshot(&self.worker, cfg);
+    }
+
+    fn poll_tray_events(&mut self, ctx: &egui::Context) {
+        let events = self
+            .tray
+            .as_ref()
+            .map(TrayController::drain_events)
+            .unwrap_or_default();
+        for ev in events {
+            match ev {
+                TrayEvent::ShowWindow => {
+                    self.window_visible = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    self.refresh_all();
+                }
+                TrayEvent::StopAllContainers => self.trigger_stop_all_containers(),
+                TrayEvent::Quit => {
+                    self.background.shutdown();
+                    self.allow_quit = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+    }
+
+    fn trigger_stop_all_containers(&mut self) {
+        let ids: Vec<String> = self
+            .snapshot
+            .containers
+            .iter()
+            .filter(|c| c.status == "running")
+            .map(|c| c.id.clone())
+            .collect();
+        if ids.is_empty() {
+            self.set_toast("No running containers to stop", false);
+            return;
+        }
+        let root = self.engine_root.clone();
+        self.set_toast(
+            format!("Stopping {} running container(s)...", ids.len()),
+            false,
+        );
+        self.worker.spawn_toast(move || {
+            let mut stopped = 0usize;
+            for id in &ids {
+                if action_stop_container(&root, id).is_ok() {
+                    stopped += 1;
+                }
+            }
+            Ok(format!("Stopped {stopped}/{} container(s)", ids.len()))
+        });
     }
 
     pub fn select_container(&mut self, id: String) {
@@ -403,6 +574,54 @@ impl WhpxGuiApp {
                     }
                     Err(err) => self.set_toast(format!("Restore failed: {err}"), true),
                 },
+                WorkerEvent::RemoteHostTested { name, result } => {
+                    let entry = self
+                        .network_view
+                        .remote_cache
+                        .entry(name.clone())
+                        .or_default();
+                    entry.loading = false;
+                    match result {
+                        Ok(probe) => {
+                            let summary =
+                                format!("Docker {} ({}ms)", probe.server_version, probe.rtt_ms);
+                            entry.probe_summary = Some(summary.clone());
+                            entry.error = None;
+                            self.set_toast(
+                                format!("{name}: {summary} · {}", probe.platform),
+                                false,
+                            );
+                        }
+                        Err(err) => {
+                            entry.probe_summary = None;
+                            entry.error = Some(err.clone());
+                            self.set_toast(format!("{name}: {err}"), true);
+                        }
+                    }
+                }
+                WorkerEvent::RemoteSnapshotLoaded { name, result } => {
+                    let entry = self
+                        .network_view
+                        .remote_cache
+                        .entry(name.clone())
+                        .or_default();
+                    entry.loading = false;
+                    match result {
+                        Ok(snap) => {
+                            let count = snap.containers.len();
+                            entry.snapshot = Some(snap);
+                            entry.error = None;
+                            self.set_toast(
+                                format!("Loaded {count} container(s) from '{name}'"),
+                                false,
+                            );
+                        }
+                        Err(err) => {
+                            entry.error = Some(err.clone());
+                            self.set_toast(format!("{name}: {err}"), true);
+                        }
+                    }
+                }
             }
         }
     }
@@ -489,6 +708,10 @@ impl WhpxGuiApp {
                 self.snapshot.containers.len()
             ),
             NavView::Stacks => self.snapshot.stacks.len().to_string(),
+            NavView::Network => {
+                let topo = crate::views::network_model::build_network_topology(&self.snapshot);
+                (topo.ext_count + topo.int_count).to_string()
+            }
             NavView::Snapshots => self.snapshot.snapshots.len().to_string(),
             NavView::Images => self.snapshot.images.len().to_string(),
             NavView::Kernels => self
@@ -496,6 +719,14 @@ impl WhpxGuiApp {
                 .kernel_report
                 .as_ref()
                 .map_or_else(|| "0".to_owned(), |r| r.backends.len().to_string()),
+            NavView::Settings => {
+                let bg = self.background.status_snapshot();
+                if bg.primary_active || bg.compat_active {
+                    "API".to_owned()
+                } else {
+                    "Off".to_owned()
+                }
+            }
         };
 
         let frame = Frame::new()
@@ -526,13 +757,13 @@ impl WhpxGuiApp {
                 ui.add_space(2.0);
                 ui.vertical(|ui| {
                     ui.label(
-                        RichText::new(view.title())
+                        RichText::new(self.i18n.t(view.title_key()))
                             .size(13.0)
                             .strong()
                             .color(if active { TEXT_PRIMARY } else { TEXT_SECONDARY }),
                     );
                     ui.label(
-                        RichText::new(view.subtitle_ko())
+                        RichText::new(self.i18n.t(view.subtitle_key()))
                             .size(10.5)
                             .color(TEXT_MUTED),
                     );
@@ -560,52 +791,80 @@ impl WhpxGuiApp {
     }
 
     fn render_engine_status_card(&self, ui: &mut Ui) {
+        let card_w = ui.available_width();
         Frame::new()
             .fill(BG_CARD)
             .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
             .corner_radius(CornerRadius::same(8))
             .inner_margin(Margin::same(10))
             .show(ui, |ui| {
+                let inner_w = (card_w - 20.0).max(120.0);
+                ui.set_width(inner_w);
+                ui.set_max_width(inner_w);
                 ui.vertical(|ui| {
-                    ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
                         status_dot(ui, true, false);
                         ui.label(
-                            RichText::new("Engine Ready")
+                            RichText::new(self.i18n.t("sidebar.engine_ready"))
                                 .size(12.0)
                                 .strong()
                                 .color(TEXT_PRIMARY),
                         );
                     });
                     ui.add_space(5.0);
-                    ui.horizontal_wrapped(|ui| {
+                    ui.horizontal(|ui| {
                         icon_pill(ui, icons::LIGHTNING, "WHPX", ACCENT_AMBER, ACCENT_AMBER_BG);
                         if self.snapshot.openvmm_available {
+                            icon_pill(ui, icons::STACK, "OpenVMM", ACCENT_SKY, ACCENT_SKY_BG);
+                        } else {
                             icon_pill(
                                 ui,
                                 icons::STACK,
-                                "OpenVMM v0.6.0",
-                                ACCENT_SKY,
-                                ACCENT_SKY_BG,
+                                self.i18n.t("sidebar.no_vmm"),
+                                TEXT_MUTED,
+                                BG_PANEL,
                             );
-                        } else {
-                            icon_pill(ui, icons::STACK, "OpenVMM N/A", TEXT_MUTED, BG_PANEL);
                         }
                     });
+                    let bg = self.background.status_snapshot();
+                    let api_up = bg.primary_active || bg.compat_active;
+                    if api_up || self.tray.is_some() {
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if api_up {
+                                icon_pill(
+                                    ui,
+                                    icons::CHECK_CIRCLE,
+                                    self.i18n.t("sidebar.api"),
+                                    ACCENT_EMERALD,
+                                    ACCENT_EMERALD_BG,
+                                );
+                            }
+                            if self.tray.is_some() {
+                                icon_pill(
+                                    ui,
+                                    icons::SLIDERS,
+                                    self.i18n.t("sidebar.tray"),
+                                    ACCENT_SKY,
+                                    ACCENT_SKY_BG,
+                                );
+                            }
+                        });
+                    }
                     ui.add_space(6.0);
+                    let run_s = self.snapshot.running_count().to_string();
+                    let stk_s = self.snapshot.stacks.len().to_string();
+                    let snap_s = self.snapshot.snapshots.len().to_string();
+                    let lang_tag = self.i18n.active_code().to_ascii_uppercase();
                     ui.label(
                         RichText::new(format!(
-                            "Run: {} · Stacks: {} · Snap: {}{}",
-                            self.snapshot.running_count(),
-                            self.snapshot.stacks.len(),
-                            self.snapshot.snapshots.len(),
-                            if self.korean_font_loaded {
-                                " · KR"
-                            } else {
-                                ""
-                            }
+                            "{} · {lang_tag}",
+                            self.i18n.tf(
+                                "sidebar.summary",
+                                &[("run", &run_s), ("stk", &stk_s), ("snap", &snap_s)],
+                            )
                         ))
-                        .size(11.0)
+                        .size(10.0)
                         .monospace()
                         .color(TEXT_SECONDARY),
                     );
@@ -630,22 +889,29 @@ impl WhpxGuiApp {
                             .color(ACCENT_BLUE),
                     );
                     ui.label(
-                        RichText::new(self.active_view.title())
+                        RichText::new(self.i18n.t(self.active_view.title_key()))
                             .size(15.5)
                             .strong()
                             .color(TEXT_PRIMARY),
                     );
                     ui.label(
-                        RichText::new(format!("· {}", self.active_view.subtitle_ko()))
-                            .size(12.5)
-                            .color(TEXT_MUTED),
+                        RichText::new(format!(
+                            "· {}",
+                            self.i18n.t(self.active_view.subtitle_key())
+                        ))
+                        .size(12.5)
+                        .color(TEXT_MUTED),
                     );
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         let cmd_btn = egui::Button::new(
-                            RichText::new(format!("{}  Ctrl+K  Command Palette", icons::COMMAND))
-                                .size(12.0)
-                                .color(TEXT_PRIMARY),
+                            RichText::new(format!(
+                                "{}  Ctrl+K  {}",
+                                icons::COMMAND,
+                                self.i18n.t("topbar.palette")
+                            ))
+                            .size(12.0)
+                            .color(TEXT_PRIMARY),
                         )
                         .fill(BG_ELEVATED)
                         .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
@@ -658,11 +924,16 @@ impl WhpxGuiApp {
                         }
 
                         if ui
-                            .button(format!("{}  Refresh", icons::ARROWS_CLOCKWISE))
+                            .button(format!(
+                                "{}  {}",
+                                icons::ARROWS_CLOCKWISE,
+                                self.i18n.t("topbar.refresh")
+                            ))
                             .clicked()
                         {
                             self.refresh_all();
-                            self.set_toast("Refreshed .cache/ state", false);
+                            let msg = self.i18n.t("topbar.refreshed").to_owned();
+                            self.set_toast(msg, false);
                         }
                     });
                 });
@@ -689,7 +960,7 @@ impl WhpxGuiApp {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new(&toast.text).size(12.0).color(fg));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Dismiss").clicked() {
+                        if ui.small_button(self.i18n.t("common.dismiss")).clicked() {
                             self.toast = None;
                         }
                     });
@@ -700,17 +971,34 @@ impl WhpxGuiApp {
 
 impl eframe::App for WhpxGuiApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_tray_events(ctx);
         self.poll_worker_events();
         self.handle_shortcuts(ctx);
 
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if self.settings.minimize_to_tray
+                && !self.allow_quit
+                && self.capture.is_none()
+                && self.smoke_idle_deadline.is_none()
+            {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+                self.window_visible = false;
+            } else {
+                self.background.shutdown();
+            }
+        }
+
         if self.capture.is_some() {
             self.stage_capture_shot(ctx);
-        } else if self.last_refresh.elapsed() >= Duration::from_secs(2) {
+        } else if self.window_visible && self.last_refresh.elapsed() >= Duration::from_secs(2) {
             self.refresh_all();
         }
 
         if let Some(deadline) = self.smoke_idle_deadline {
             if Instant::now() >= deadline {
+                self.background.shutdown();
+                self.allow_quit = true;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             } else {
                 ctx.request_repaint_after(Duration::from_millis(100));
@@ -726,9 +1014,11 @@ impl eframe::App for WhpxGuiApp {
             .show(ctx, |ui| match self.active_view {
                 NavView::Containers => render_containers_view(self, ui),
                 NavView::Stacks => render_stacks_view(self, ui),
+                NavView::Network => render_network_view(self, ui),
                 NavView::Snapshots => render_snapshots_view(self, ui),
                 NavView::Images => render_images_view(self, ui),
                 NavView::Kernels => render_kernels_view(self, ui),
+                NavView::Settings => render_settings_view(self, ui),
             });
 
         render_modals(self, ctx);
@@ -740,7 +1030,7 @@ impl eframe::App for WhpxGuiApp {
             if !ctrl.is_finished() {
                 ctrl.step_frame(ctx);
             }
-        } else {
+        } else if self.window_visible {
             ctx.request_repaint_after(Duration::from_millis(500));
         }
     }

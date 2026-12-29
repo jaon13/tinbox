@@ -37,12 +37,12 @@ fn render_new_container_modal(app: &mut WhpxGuiApp, ctx: &egui::Context) {
     let mut open = app.new_container_form.open;
     let mut submit = false;
 
-    egui::Window::new("+ New Container (새 컨테이너 생성)")
+    egui::Window::new(app.i18n.t("modals.new_container"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
         .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-        .fixed_size(Vec2::new(500.0, 410.0))
+        .fixed_size(Vec2::new(500.0, 445.0))
         .show(ctx, |ui| {
             egui::Grid::new("new_ctr_grid")
                 .num_columns(2)
@@ -51,7 +51,7 @@ fn render_new_container_modal(app: &mut WhpxGuiApp, ctx: &egui::Context) {
                     ui.label(RichText::new("Name (--name)").color(TEXT_SECONDARY));
                     ui.add(
                         egui::TextEdit::singleline(&mut app.new_container_form.name)
-                            .hint_text("예: web-demo (비워두면 자동 생성)")
+                            .hint_text(app.i18n.t("modals.name_hint"))
                             .desired_width(310.0),
                     );
                     ui.end_row();
@@ -127,6 +127,17 @@ fn render_new_container_modal(app: &mut WhpxGuiApp, ctx: &egui::Context) {
                             .desired_width(310.0),
                     );
                     ui.end_row();
+
+                    ui.label(RichText::new("Restart (--restart)").color(TEXT_SECONDARY));
+                    ui.horizontal(|ui| {
+                        for policy in ["no", "always", "unless-stopped", "on-failure"] {
+                            let selected = app.new_container_form.restart_policy == policy;
+                            if ui.selectable_label(selected, policy).clicked() {
+                                app.new_container_form.restart_policy = policy.to_owned();
+                            }
+                        }
+                    });
+                    ui.end_row();
                 });
 
             ui.add_space(10.0);
@@ -162,7 +173,7 @@ fn render_build_image_modal(app: &mut WhpxGuiApp, ctx: &egui::Context) {
     let mut open = app.build_image_form.open;
     let mut submit = false;
 
-    egui::Window::new("Build Dockerfile (EROFS 이미지 빌드)")
+    egui::Window::new(app.i18n.t("modals.build_dockerfile"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
@@ -190,7 +201,7 @@ fn render_build_image_modal(app: &mut WhpxGuiApp, ctx: &egui::Context) {
                     ui.label(RichText::new("Dockerfile (-f)").color(TEXT_SECONDARY));
                     ui.add(
                         egui::TextEdit::singleline(&mut app.build_image_form.dockerfile_path)
-                            .hint_text("(선택사항: 기본값 Context/Dockerfile)")
+                            .hint_text(app.i18n.t("modals.dockerfile_hint"))
                             .desired_width(290.0),
                     );
                     ui.end_row();
@@ -298,7 +309,7 @@ fn render_kernel_set_modal(app: &mut WhpxGuiApp, ctx: &egui::Context) {
     let mut open = app.kernel_form.open_set;
     let mut submit = false;
 
-    egui::Window::new("Set Local External Kernel (로컬 vmlinux 경로 지정)")
+    egui::Window::new(app.i18n.t("modals.set_kernel"))
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
@@ -331,7 +342,7 @@ fn render_kernel_set_modal(app: &mut WhpxGuiApp, ctx: &egui::Context) {
                     ui.label(RichText::new("Expected SHA-256").color(TEXT_SECONDARY));
                     ui.add(
                         egui::TextEdit::singleline(&mut app.kernel_form.expected_sha256)
-                            .hint_text("(선택사항: 64자리 hex)")
+                            .hint_text(app.i18n.t("modals.sha256_hint"))
                             .desired_width(330.0),
                     );
                     ui.end_row();
@@ -421,14 +432,14 @@ fn render_command_palette(app: &mut WhpxGuiApp, ctx: &egui::Context) {
             ui.horizontal(|ui| {
                 icon_pill(ui, icons::COMMAND, "Ctrl+K", ACCENT_BLUE, ACCENT_BLUE_BG);
                 ui.label(
-                    RichText::new("Command Palette (빠른 명령 팔레트)")
+                    RichText::new(app.i18n.t("palette.title"))
                         .size(13.5)
                         .strong()
                         .color(TEXT_PRIMARY),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
-                        RichText::new("Esc 닫기 · Enter 실행")
+                        RichText::new(app.i18n.t("palette.hints"))
                             .size(11.0)
                             .color(TEXT_MUTED),
                     );
@@ -438,10 +449,10 @@ fn render_command_palette(app: &mut WhpxGuiApp, ctx: &egui::Context) {
 
             let input_resp = ui.add(
                 egui::TextEdit::singleline(&mut app.palette.query)
-                    .hint_text(format!(
-                        "{} 뷰 전환, 컨테이너 중지, 스냅샷 저장/복원, 터미널 열기 검색...",
-                        icons::MAGNIFYING_GLASS
-                    ))
+                    .hint_text(
+                        app.i18n
+                            .tf("palette.search_hint", &[("icon", icons::MAGNIFYING_GLASS)]),
+                    )
                     .desired_width(f32::INFINITY),
             );
             if app.palette.just_opened {
@@ -457,7 +468,7 @@ fn render_command_palette(app: &mut WhpxGuiApp, ctx: &egui::Context) {
                 .max_height(312.0)
                 .show(ui, |ui| {
                     if items.is_empty() {
-                        ui.label(RichText::new("일치하는 명령이 없습니다.").color(TEXT_MUTED));
+                        ui.label(RichText::new(app.i18n.t("palette.empty")).color(TEXT_MUTED));
                         return;
                     }
                     for (idx, item) in items.iter().enumerate() {

@@ -1,12 +1,18 @@
 //! Native Windows OrbStack-style desktop GUI binary (`tinbox-ui`).
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 
 mod app;
+mod autostart;
+mod background;
 mod capture;
+mod i18n;
 mod icons;
 mod model;
 mod ops;
 mod ops_actions;
 mod theme;
+mod tray;
+mod tray_ffi;
 mod views;
 mod win_shell;
 
@@ -25,6 +31,8 @@ struct CliArgs {
     capture_dir: Option<PathBuf>,
     smoke_idle_ms: Option<u64>,
     supervise_id: Option<String>,
+    lang: Option<String>,
+    minimized: bool,
     show_help: bool,
 }
 
@@ -35,6 +43,10 @@ fn parse_cli_args(args: &[String]) -> Result<CliArgs, String> {
         match args[i].as_str() {
             "-h" | "--help" => {
                 parsed.show_help = true;
+                i += 1;
+            }
+            "--minimized" => {
+                parsed.minimized = true;
                 i += 1;
             }
             "--engine-root" => {
@@ -61,6 +73,13 @@ fn parse_cli_args(args: &[String]) -> Result<CliArgs, String> {
                 parsed.smoke_idle_ms = Some(ms);
                 i += 2;
             }
+            "--lang" => {
+                let val = args
+                    .get(i + 1)
+                    .ok_or_else(|| "Missing locale code after --lang".to_owned())?;
+                parsed.lang = Some(val.clone());
+                i += 2;
+            }
             "__supervise" => {
                 let id = args
                     .get(i + 1)
@@ -83,10 +102,12 @@ fn print_help() {
         "tinbox-ui — OrbStack-style native Windows desktop GUI for tinbox\n\
          Icons: {} ({} License)\n\n\
          USAGE:\n\
-           tinbox-ui [--engine-root <dir>] [--capture-dir <dir>] [--smoke-idle-ms <ms>]\n\n\
+           tinbox-ui [--engine-root <dir>] [--lang <code>] [--minimized] [--capture-dir <dir>] [--smoke-idle-ms <ms>]\n\n\
          OPTIONS:\n\
            --engine-root <dir>     Root directory containing .cache/ and artifacts/\n\
-           --capture-dir <dir>     Render live views, save 3 PNG screenshots, and exit 0\n\
+           --lang <code>           Override UI language (auto, en, ko, es, zh-CN, ja)\n\
+           --minimized             Start hidden in the Windows system tray\n\
+           --capture-dir <dir>     Render live views, save 4 PNG screenshots, and exit 0\n\
            --smoke-idle-ms <ms>    Run live idle window for <ms> ms and exit cleanly\n\
            -h, --help              Show this help message",
         icons::PHOSPHOR_FONT_NAME,
@@ -124,10 +145,18 @@ fn main() -> ExitCode {
         };
     }
 
-    let viewport = ViewportBuilder::default()
+    let saved_settings = tinbox::settings::load_settings(&engine_root);
+    let start_minimized = parsed.capture_dir.is_none()
+        && parsed.smoke_idle_ms.is_none()
+        && (parsed.minimized || saved_settings.start_minimized);
+
+    let mut viewport = ViewportBuilder::default()
         .with_title("Tinbox — Native Windows MicroVM Containers")
         .with_inner_size([1280.0, 800.0])
         .with_min_inner_size([980.0, 640.0]);
+    if start_minimized {
+        viewport = viewport.with_visible(false);
+    }
 
     let native_options = eframe::NativeOptions {
         viewport,
@@ -136,6 +165,7 @@ fn main() -> ExitCode {
 
     let capture_dir = parsed.capture_dir;
     let smoke_idle_ms = parsed.smoke_idle_ms;
+    let lang_override = parsed.lang;
     let res = eframe::run_native(
         "tinbox-ui",
         native_options,
@@ -145,6 +175,8 @@ fn main() -> ExitCode {
                 engine_root,
                 capture_dir,
                 smoke_idle_ms,
+                start_minimized,
+                lang_override,
             )))
         }),
     );
@@ -181,5 +213,12 @@ mod tests {
     fn rejects_unknown_cli_flag() {
         let args = vec!["tinbox-ui".to_owned(), "--bogus".to_owned()];
         assert!(parse_cli_args(&args).is_err());
+    }
+
+    #[test]
+    fn parses_minimized_flag() {
+        let args = vec!["tinbox-ui".to_owned(), "--minimized".to_owned()];
+        let parsed = parse_cli_args(&args).unwrap();
+        assert!(parsed.minimized);
     }
 }

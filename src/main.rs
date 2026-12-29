@@ -18,6 +18,7 @@ use tinbox::container::{
     start_detached_container, stop_container, stream_container_logs, ContainerMeta, ContainerStore,
     DetachedLaunchSpec, StoredBlockVolumeMount, StoredPortForward, StoredVolumeMount,
 };
+use tinbox::daemon::{cmd_restart_container, cmd_start_container, run_daemon_cli};
 use tinbox::exec::{exec_in_container, ExecOptions};
 use tinbox::kernel::{
     kernel_fetch, kernel_set, kernel_status, resolve_kernel_path, KernelFetchOptions,
@@ -26,6 +27,7 @@ use tinbox::oci::base64::encode_url_nopad;
 use tinbox::oci::erofs_writer::ErofsBuilder;
 use tinbox::oci::pull::pull_oci_image;
 use tinbox::oci::store::{normalize_image_query, ImageStore, LocalImageRecord};
+use tinbox::restart::RestartPolicy;
 use tinbox::tty::query_console_size;
 use tinbox::tui::{dump_tui_frame, parse_frame_size, run_tui};
 use tinbox::virtio::fs::FsCacheMode;
@@ -500,6 +502,7 @@ struct ParsedRunArgs {
     rows: Option<u16>,
     detach: bool,
     auto_remove: bool,
+    restart_policy: String,
     name: Option<String>,
     kernel_override: Option<PathBuf>,
     volumes: Vec<(PathBuf, String)>,
@@ -583,6 +586,13 @@ fn parse_run_flag_with_value(
             };
             ContainerStore::validate_name(v)?;
             parsed.name = Some(v.clone());
+        }
+        "--restart" => {
+            let Some(v) = val else {
+                return Err("Missing value for --restart <policy>".to_owned());
+            };
+            let policy = RestartPolicy::parse(v)?;
+            parsed.restart_policy = policy.as_str();
         }
         "--kernel" => {
             let Some(v) = val else {
@@ -680,6 +690,7 @@ fn parse_run_args(args: &[String]) -> Result<ParsedRunArgs, String> {
         rows: None,
         detach: false,
         auto_remove: false,
+        restart_policy: "no".to_owned(),
         name: None,
         kernel_override: None,
         volumes: Vec::new(),
@@ -808,6 +819,10 @@ fn run_with_whpx_backend(
 
     let (auto_cols, auto_rows) = query_console_size().unwrap_or((80, 24));
     let mut cfg = VmConfig::new(kernel_path, erofs_path);
+    cfg.net_tuning =
+        tinbox::settings::load_settings(&tinbox::oci::store::ImageStore::default_engine_root())
+            .net_tuning
+            .with_env_overrides();
     cfg.timeout_ms = parsed.timeout_ms;
     cfg.stream_console = !parsed.json_mode;
     cfg.interactive = parsed.interactive;
@@ -886,6 +901,12 @@ fn run_with_openvmm_backend(
     );
 
     let (auto_cols, auto_rows) = query_console_size().unwrap_or((80, 24));
+    let engine_root = tinbox::oci::store::ImageStore::default_engine_root();
+    let net_tuning = tinbox::settings::load_settings(&engine_root)
+        .net_tuning
+        .with_env_overrides();
+    let vsock_base_path = (net_tuning.openvmm_vsock_fwd && !parsed.port_forwards.is_empty())
+        .then(|| std::env::temp_dir().join(format!("whpx_fg_{}", std::process::id())));
     let cfg = OpenVmmConfig {
         openvmm_bin,
         kernel_path,
@@ -899,7 +920,9 @@ fn run_with_openvmm_backend(
         export_tar_mount: None,
         port_forwards: parsed.port_forwards,
         enable_net: parsed.enable_net,
-        vsock_base_path: None,
+        net_mode: net_tuning.openvmm_net_mode,
+        use_vsock_port_forwards: net_tuning.openvmm_vsock_fwd,
+        vsock_base_path,
         stream_console: !parsed.json_mode,
         interactive: parsed.interactive,
         tty: parsed.tty,
@@ -1032,6 +1055,7 @@ fn cmd_run(args: &[String]) -> ExitCode {
             workdir: parsed.workdir,
             user: parsed.user,
             auto_remove: parsed.auto_remove,
+            restart_policy: parsed.restart_policy,
             enable_net: parsed.enable_net,
             cmd: parsed.guest_cmd,
             kernel_path: resolved_kernel.path,
@@ -2912,7 +2936,7 @@ fn print_usage() {
         "  tinbox kernel fetch [--manifest <url>] [--profile whpx|openvmm] [--pubkey <hex|path>] [--base-url <url>] [--url <url>] [--sha256 <hex>] [--out <path>] [--allow-unsigned] [--json]"
     );
     println!(
-        "  tinbox run <image> [-i] [-t] [-it] [-d] [--rm] [--name <name>] [-e KEY=VAL] [-w <dir>] [-u <user[:group]>] [--backend whpx|openvmm] [--cpus <N>] [--memory <MiB>] [-v <vol|host_dir>:<guest_dir>] [-p <host_port>:<guest_port>] [--net] [--json] [--timeout-ms <ms>] [-- <cmd...>]"
+        "  tinbox run <image> [-i] [-t] [-it] [-d] [--rm] [--restart <policy>] [--name <name>] [-e KEY=VAL] [-w <dir>] [-u <user[:group]>] [--backend whpx|openvmm] [--cpus <N>] [--memory <MiB>] [-v <vol|host_dir>:<guest_dir>] [-p <host_port>:<guest_port>] [--net] [--json] [--timeout-ms <ms>] [-- <cmd...>]"
     );
     println!("  tinbox volume create <name> [--size <MiB>] [--chown <uid[:gid]>] [--json]");
     println!("  tinbox volume ls [--json]");
@@ -2924,8 +2948,11 @@ fn print_usage() {
     println!("  tinbox inspect <id|name|image>");
     println!("  tinbox stats [--no-stream] [--json] [id|name]");
     println!("  tinbox logs [-f|--follow] [--tail <N>] <id|name>");
+    println!("  tinbox start [--json] <id|name>");
     println!("  tinbox stop [-t <sec>] [--json] <id|name>");
+    println!("  tinbox restart [-t <sec>] [--json] <id|name>");
     println!("  tinbox rm [-f] [--json] <id|name>");
+    println!("  tinbox daemon [--no-api] [--no-restart] [--docker-compat] [--pipe <name>] [--once-ms <ms>]");
     println!("  tinbox compose [-f <file>] [-p <project>] <up [-d]|down|ps|logs>");
     println!(
         "  tinbox snapshot save <image> --out <dir> [--cpus <N>] [--memory <MiB>] [--ready-marker <str>] [--kernel <path>] [--openvmm-bin <path>] [--timeout-ms <ms>] [--json]"
@@ -3009,8 +3036,11 @@ fn main() -> ExitCode {
         "inspect" => cmd_inspect(rest),
         "stats" => cmd_stats(rest),
         "logs" => cmd_logs(rest),
+        "start" => cmd_start_container(&ImageStore::default_engine_root(), rest),
         "stop" => cmd_stop(rest),
+        "restart" => cmd_restart_container(&ImageStore::default_engine_root(), rest),
         "rm" => cmd_rm(rest),
+        "daemon" => run_daemon_cli(&ImageStore::default_engine_root(), rest),
         "compose" => cmd_compose(rest),
         "volume" => cmd_volume(rest),
         "__supervise" => cmd_supervise(rest),
@@ -3374,5 +3404,28 @@ mod tests {
                 ("FLAVOR".to_owned(), "prod".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn parses_restart_policy_run_flag() {
+        let ok_args: Vec<String> = vec!["--restart", "unless-stopped", "-d", "alpine:latest"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let parsed = parse_run_args(&ok_args).unwrap();
+        assert_eq!(parsed.restart_policy, "unless-stopped");
+
+        let on_fail_args: Vec<String> = vec!["--restart", "on-failure:5", "alpine:latest"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        let parsed_of = parse_run_args(&on_fail_args).unwrap();
+        assert_eq!(parsed_of.restart_policy, "on-failure:5");
+
+        let bad_args: Vec<String> = vec!["--restart", "bogus", "alpine:latest"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert!(parse_run_args(&bad_args).is_err());
     }
 }

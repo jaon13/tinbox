@@ -14,6 +14,7 @@ use std::time::Instant;
 
 use serde::Serialize;
 
+use crate::settings::NetTuningConfig;
 use crate::tty::{
     format_resize_sequence, spawn_stdin_forwarder, CtrlCHandlerGuard, RawTerminalGuard,
     ResizePoller,
@@ -22,7 +23,7 @@ use crate::virtio::blk::VirtioBlk;
 use crate::virtio::console::VirtioConsole;
 use crate::virtio::fs::{FsCacheMode, FsStats, VirtioFs};
 use crate::virtio::mmio_bus::{MmioBus, MmioDevice};
-use crate::virtio::net::{NetStats, VirtioNet};
+use crate::virtio::net::{NetStats, VirtioNet, VirtioNetTuning};
 use crate::virtio::vsock::{PortForwardRule, VirtioVsock, VsockStats};
 use crate::virtio::{
     VIRTIO_BLK_BASE, VIRTIO_BLK_IRQ, VIRTIO_BLK_VOL_BASE, VIRTIO_BLK_VOL_IRQ, VIRTIO_CONSOLE_BASE,
@@ -86,6 +87,7 @@ pub struct VmConfig {
     pub enable_net: bool,
     pub mesh_dns: HashMap<String, Ipv4Addr>,
     pub mesh_tcp_routes: HashMap<(Ipv4Addr, u16), u16>,
+    pub net_tuning: NetTuningConfig,
     pub stream_console: bool,
     pub interactive: bool,
     pub tty: bool,
@@ -113,6 +115,7 @@ impl VmConfig {
             enable_net: false,
             mesh_dns: HashMap::new(),
             mesh_tcp_routes: HashMap::new(),
+            net_tuning: NetTuningConfig::default(),
             stream_console: true,
             interactive: false,
             tty: false,
@@ -557,7 +560,11 @@ pub fn run_microvm(cfg: &VmConfig, extra_slots: Vec<ExtraMmioSlot>) -> Result<Vm
         !cfg.port_forwards.is_empty() || cfg.enable_net || interactive_enabled;
 
     let vsock_stats = if !cfg.port_forwards.is_empty() {
-        let (vvsock, stats) = VirtioVsock::new(&cfg.port_forwards, waker.clone())?;
+        let (vvsock, stats) = VirtioVsock::new_with_tuning(
+            &cfg.port_forwards,
+            waker.clone(),
+            cfg.net_tuning.virtio_vsock_fast_path,
+        )?;
         mmio_bus.register(
             VIRTIO_VSOCK_BASE,
             VIRTIO_MMIO_SIZE,
@@ -570,10 +577,14 @@ pub fn run_microvm(cfg: &VmConfig, extra_slots: Vec<ExtraMmioSlot>) -> Result<Vm
     };
 
     let net_stats = if cfg.enable_net {
-        let (vnet, stats) = VirtioNet::with_mesh(
+        let (vnet, stats) = VirtioNet::with_mesh_and_tuning(
             waker.clone(),
             cfg.mesh_dns.clone(),
             cfg.mesh_tcp_routes.clone(),
+            VirtioNetTuning {
+                fast_path: cfg.net_tuning.virtio_net_fast_path,
+                jumbo_mtu: cfg.net_tuning.virtio_net_jumbo_mtu,
+            },
         );
         mmio_bus.register(
             VIRTIO_NET_BASE,
@@ -667,7 +678,14 @@ pub fn run_microvm(cfg: &VmConfig, extra_slots: Vec<ExtraMmioSlot>) -> Result<Vm
             bus,
         };
         let _waker_guard = waker.attach(api.cancel_run_vp, part.handle);
-        let _pacer = async_devices_enabled.then(|| AsyncPacer::start(waker.clone(), 500));
+        let pacer_interval_us =
+            if cfg.net_tuning.virtio_vsock_fast_path || cfg.net_tuning.virtio_net_fast_path {
+                1_000
+            } else {
+                500
+            };
+        let _pacer =
+            async_devices_enabled.then(|| AsyncPacer::start(waker.clone(), pacer_interval_us));
         let watchdog = CancelWatchdog::start(
             api.cancel_run_vp,
             part.handle,

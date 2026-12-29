@@ -28,10 +28,11 @@ flowchart LR
   - `--backend whpx`: minimal direct-boot WHPX engine with `virtio-blk`, `virtio-fs`, `virtio-vsock`, `virtio-net` (`smoltcp`), and pure-Rust `ext2` block volumes.
   - `--backend openvmm`: Microsoft `OpenVMM v0.6.0` (MIT) SMP backend with ACPI/PCI, VMBus `--disk`, `consomme` NAT, `ttrpc` `SaveVM`/`RestoreVM` snapshots, and 3-step graceful shutdown.
 - **Fast OCI → EROFS pipeline**: parallel layer decompression with `flate2` (`zlib-rs` SIMD) and overlapped SHA-256 verification.
-- **Docker-compatible workflow**: `pull`, `images`, `rmi`, `build` (multi-stage `Dockerfile` + `.cache/build-cache/`), `run` (`-it`, `-d`, `--name`, `-e`, `-w`, `-u`, `-v`, `-p`, `--net`, `--rm`), `exec`, `ps`, `logs`, `stop`, `rm`, `inspect`, `stats`, `volume`, `compose` (private mesh + DNS), `snapshot`, and `kernel`.
+- **Docker-compatible workflow**: `pull`, `images`, `rmi`, `build` (multi-stage `Dockerfile` + `.cache/build-cache/`), `run` (`-it`, `-d`, `--name`, `-e`, `-w`, `-u`, `-v`, `-p`, `--net`, `--rm`, `--restart`), `start`, `restart`, `exec`, `ps`, `logs`, `stop`, `rm`, `inspect`, `stats`, `volume`, `compose` (private mesh + DNS), `snapshot`, `daemon`, and `kernel`.
+- **Docker-compatible Named Pipe API (`v1.45`)**: point Docker clients/SDKs at `npipe:////./pipe/tinbox_engine` (current-user SDDL ACL), with optional `--docker-compat` mirroring on `\\.\pipe\docker_engine`.
 - **Two native UIs**:
   - `tinbox tui`: Lazydocker-style terminal dashboard (`ratatui 0.29` + `crossterm`).
-  - `tinbox-ui`: OrbStack-style native Windows desktop app (`egui`/`eframe 0.31`, Phosphor Icons Regular MIT).
+  - `tinbox-ui`: OrbStack-style native Windows desktop app (`egui`/`eframe 0.31`, Phosphor Icons Regular MIT) with Windows system tray, `HKCU\...\Run` auto-start, `--minimized` launch, a 4-layer container-edge-dot **Network** topology view (with optional read-only remote SSH Docker host inspection), and a **Settings** view.
 - **Verified compatibility**: tested with `alpine:latest`, `redis:7-alpine`, `python:3.12-slim` (Debian glibc 2.41), `node:22-alpine`, and `postgres:16-alpine` (non-root UID 70 + persistent volume).
 
 ## Measured Benchmarks (Windows 11, WHPX / OpenVMM)
@@ -52,9 +53,9 @@ flowchart LR
 
 ## Desktop GUI Preview (`tinbox-ui`)
 
-| Containers | Compose Stacks | Snapshots & Command Palette |
-|---|---|---|
-| ![Tinbox Containers](docs/screenshots/gui_containers.png) | ![Tinbox Compose](docs/screenshots/gui_compose_split.png) | ![Tinbox Snapshots](docs/screenshots/gui_snapshots_palette.png) |
+| Containers | Compose Stacks | Network | Snapshots & Command Palette | Settings |
+|---|---|---|---|---|
+| ![Tinbox Containers](docs/screenshots/gui_containers.png) | ![Tinbox Compose](docs/screenshots/gui_compose_split.png) | ![Tinbox Network](docs/screenshots/gui_network.png) | ![Tinbox Snapshots](docs/screenshots/gui_snapshots_palette.png) | ![Tinbox Settings](docs/screenshots/gui_settings.png) |
 
 ## Quickstart
 
@@ -89,20 +90,43 @@ cargo build --release --workspace
 # Run on OpenVMM SMP backend
 .\target\release\tinbox.exe run --rm --backend openvmm --cpus 2 alpine:latest -- nproc
 
-# Detached container lifecycle
-.\target\release\tinbox.exe run -d --name demo --backend openvmm -p 18094:8080 alpine:latest -- sh -c "sleep 60"
+# Detached container lifecycle with restart policy
+.\target\release\tinbox.exe run -d --name demo --restart unless-stopped --backend openvmm -p 18094:8080 alpine:latest -- sh -c "sleep 60"
 .\target\release\tinbox.exe ps
 .\target\release\tinbox.exe logs demo
 .\target\release\tinbox.exe exec demo -- uname -a
 .\target\release\tinbox.exe stop demo
+.\target\release\tinbox.exe start demo
+.\target\release\tinbox.exe restart demo
 .\target\release\tinbox.exe rm demo
+
+# Engine daemon (restart watchdog + Docker-compatible Named Pipe API v1.45)
+.\target\release\tinbox.exe daemon [--no-api] [--no-restart] [--docker-compat] [--pipe <name>]
+
+# Connect Docker CLI / SDKs to tinbox over Named Pipe
+$env:DOCKER_HOST = "npipe:////./pipe/tinbox_engine"
+docker version
 
 # Terminal UI (Lazydocker-style)
 .\target\release\tinbox.exe tui
 
-# Desktop GUI (OrbStack-style)
+# Desktop GUI (OrbStack-style; supports --minimized to start in system tray)
 .\target\release\tinbox-ui.exe
 ```
+
+### Adding a Language (`tinbox-ui`)
+
+`tinbox-ui` ships with **English (`en`)**, **Korean (`ko`)**, **Spanish (`es`)**, **Simplified Chinese (`zh-CN`)**, and **Japanese (`ja`)**. Locales are auto-discovered at build time by `crates/tinbox-ui/build.rs` — **no Rust code changes are required** to contribute a new language:
+
+1. Copy `crates/tinbox-ui/assets/locales/en.json` to `crates/tinbox-ui/assets/locales/<code>.json`.
+2. Update `"_meta": { "code": "<code>", "name": "<Native Name>" }` and translate the string values (preserving `{placeholder}` tokens).
+3. Run `cargo test -p tinbox-ui` to verify schema, key parity, and placeholder checks.
+
+### Daemon, Restart Policies, Named Pipe API & System Tray
+
+- **Restart policies (`--restart <policy>`)**: `no` (default), `always`, `unless-stopped`, and `on-failure[:max]`. The background watchdog restarts eligible containers with exponential backoff (`1s → 2s → 4s → 8s → 16s → 30s` cap).
+- **Named Pipe API (`v1.45`)**: enabled automatically by `tinbox daemon` and `tinbox-ui` on `\\.\pipe\tinbox_engine` (`DOCKER_HOST=npipe:////./pipe/tinbox_engine`) with a current-user SDDL ACL. Pass `--docker-compat` (or toggle in **Settings**) to also listen on the Docker Desktop compatibility pipe `\\.\pipe\docker_engine`.
+- **System Tray & Settings (`tinbox-ui`)**: close-to-tray, live container count/API status menu (`Open Tinbox`, `Stop All Containers`, `Quit Tinbox`), optional Windows auto-start (`HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Tinbox`) and `--minimized` startup, plus watchdog and pipe toggles persisted to `.cache/settings.json`.
 
 ## Release & Distribution
 

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::settings::OpenVmmNetMode;
 use crate::tty::{
     format_resize_sequence, spawn_stdin_forwarder, CtrlCHandlerGuard, RawTerminalGuard,
     ResizePoller,
@@ -26,6 +27,7 @@ use crate::tty::{
 use crate::virtio::vsock::PortForwardRule;
 use crate::vmm::runner::{parse_guest_exit_code, FsMountConfig};
 use crate::volume::BlockVolumeMount;
+use crate::vsock_fwd::OpenVmmVsockForwarder;
 
 static TEMP_RUN_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -44,6 +46,8 @@ pub struct OpenVmmConfig {
     pub export_tar_mount: Option<(PathBuf, String)>,
     pub port_forwards: Vec<PortForwardRule>,
     pub enable_net: bool,
+    pub net_mode: OpenVmmNetMode,
+    pub use_vsock_port_forwards: bool,
     pub vsock_base_path: Option<PathBuf>,
     pub stream_console: bool,
     pub interactive: bool,
@@ -149,6 +153,15 @@ pub fn build_openvmm_cmdline(cfg: &OpenVmmConfig) -> String {
     if cfg.enable_net || !cfg.port_forwards.is_empty() {
         parts.push("whpx.net=consomme".to_owned());
     }
+    if cfg.use_vsock_port_forwards {
+        let mut seen_ports: Vec<u16> = Vec::new();
+        for rule in &cfg.port_forwards {
+            if !seen_ports.contains(&rule.guest_port) {
+                seen_ports.push(rule.guest_port);
+                parts.push(format!("whpx.fwd={}", rule.guest_port));
+            }
+        }
+    }
     if cfg.tty {
         parts.push("whpx.tty=1".to_owned());
         parts.push(format!("whpx.size={}x{}", cfg.cols.max(1), cfg.rows.max(1)));
@@ -224,9 +237,27 @@ pub fn build_openvmm_args(
         args.push(format!("{tag},{}", mount.host_dir.to_string_lossy()));
     }
 
-    if let Some(net_spec) = build_consomme_net_spec(cfg.enable_net, &cfg.port_forwards) {
-        args.push("--net".to_owned());
-        args.push(net_spec);
+    match cfg.net_mode {
+        OpenVmmNetMode::Consomme => {
+            let fwd_rules: &[PortForwardRule] = if cfg.use_vsock_port_forwards {
+                &[]
+            } else {
+                &cfg.port_forwards
+            };
+            let need_consomme = cfg.enable_net || !fwd_rules.is_empty();
+            if let Some(net_spec) = build_consomme_net_spec(need_consomme, fwd_rules) {
+                args.push("--net".to_owned());
+                args.push(net_spec);
+            }
+        }
+        OpenVmmNetMode::KernelVmnic => {
+            args.push("--kernel-vmnic".to_owned());
+            args.push("default".to_owned());
+        }
+        OpenVmmNetMode::Dio => {
+            args.push("--net".to_owned());
+            args.push("dio".to_owned());
+        }
     }
 
     if let Some(vsock_path) = &cfg.vsock_base_path {
@@ -391,6 +422,16 @@ pub fn run_openvmm(cfg: &OpenVmmConfig) -> Result<OpenVmmRunReport, String> {
     let t_wall = Instant::now();
     validate_config(cfg)?;
 
+    let mut vsock_forwarder: Option<OpenVmmVsockForwarder> = None;
+    if cfg.use_vsock_port_forwards && !cfg.port_forwards.is_empty() {
+        if let Some(vsock_base) = &cfg.vsock_base_path {
+            vsock_forwarder = Some(OpenVmmVsockForwarder::start(
+                vsock_base,
+                &cfg.port_forwards,
+            )?);
+        }
+    }
+
     let (console_file, log_file) = unique_temp_files();
     let interactive_enabled = cfg.interactive || cfg.tty;
     let use_tcp_console = interactive_enabled || cfg.console_log_path.is_some();
@@ -409,7 +450,14 @@ pub fn run_openvmm(cfg: &OpenVmmConfig) -> Result<OpenVmmRunReport, String> {
     let openvmm_args = build_openvmm_args(cfg, &cmdline, &console_spec, &log_file);
 
     let t_spawn = Instant::now();
-    let mut child = Command::new(&cfg.openvmm_bin)
+    let mut cmd = Command::new(&cfg.openvmm_bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let mut child = cmd
         .args(&openvmm_args)
         .env("OPENVMM_LOG", "error")
         .stdin(Stdio::piped())
@@ -638,6 +686,9 @@ pub fn run_openvmm(cfg: &OpenVmmConfig) -> Result<OpenVmmRunReport, String> {
             eprintln!("Warning: OpenVMM TCP console reader thread panicked");
         }
     }
+    if let Some(mut fwd) = vsock_forwarder.take() {
+        fwd.stop();
+    }
 
     let console_output = if use_tcp_console {
         captured_tcp_output
@@ -758,6 +809,8 @@ mod tests {
                 guest_port: 8080,
             }],
             enable_net: true,
+            net_mode: OpenVmmNetMode::Consomme,
+            use_vsock_port_forwards: false,
             vsock_base_path: None,
             stream_console: false,
             interactive: false,

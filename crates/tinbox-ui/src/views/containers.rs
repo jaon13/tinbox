@@ -82,9 +82,9 @@ fn render_container_list_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
             ui.add_space(8.0);
             ui.add(
                 egui::TextEdit::singleline(&mut app.container_filter)
-                    .hint_text(format!(
-                        "{} 컨테이너 필터 (이름, 이미지, 백엔드)...",
-                        icons::MAGNIFYING_GLASS
+                    .hint_text(app.i18n.tf(
+                        "containers.filter_hint",
+                        &[("icon", icons::MAGNIFYING_GLASS)],
                     ))
                     .desired_width(f32::INFINITY),
             );
@@ -108,17 +108,12 @@ fn render_container_list_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
             if filtered.is_empty() {
                 ui.add_space(28.0);
                 ui.vertical_centered(|ui| {
-                    ui.label(
-                        RichText::new("실행 중이거나 저장된 컨테이너가 없습니다.")
-                            .color(TEXT_MUTED),
-                    );
+                    ui.label(RichText::new(app.i18n.t("containers.empty")).color(TEXT_MUTED));
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new(
-                            "New Container 버튼으로 WHPX / OpenVMM 컨테이너를 시작하세요.",
-                        )
-                        .size(11.5)
-                        .color(TEXT_MUTED),
+                        RichText::new(app.i18n.t("containers.empty_hint"))
+                            .size(11.5)
+                            .color(TEXT_MUTED),
                     );
                 });
                 return;
@@ -214,12 +209,7 @@ fn render_container_detail_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
             let Some(ctr) = selected else {
                 ui.vertical_centered(|ui| {
                     ui.add_space(64.0);
-                    ui.label(
-                        RichText::new(
-                            "컨테이너를 선택하면 상세 정보, 실시간 Stats, Logs, Exec가 표시됩니다.",
-                        )
-                        .color(TEXT_MUTED),
-                    );
+                    ui.label(RichText::new(app.i18n.t("containers.select_hint")).color(TEXT_MUTED));
                 });
                 return;
             };
@@ -361,10 +351,13 @@ fn render_info_tab(app: &mut WhpxGuiApp, ui: &mut Ui, ctr: &ContainerMeta) {
             card_frame().show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.label(
-                    RichText::new(format!("{} Quick Actions (빠른 작업)", icons::LIGHTNING))
-                        .size(13.0)
-                        .strong()
-                        .color(TEXT_PRIMARY),
+                    RichText::new(
+                        app.i18n
+                            .tf("containers.quick_actions", &[("icon", icons::LIGHTNING)]),
+                    )
+                    .size(13.0)
+                    .strong()
+                    .color(TEXT_PRIMARY),
                 );
                 ui.add_space(8.0);
                 ui.horizontal_wrapped(|ui| {
@@ -418,6 +411,29 @@ fn render_info_tab(app: &mut WhpxGuiApp, ui: &mut Ui, ctr: &ContainerMeta) {
                     .max_col_width(val_max_w)
                     .show(ui, |ui| {
                         info_row(ui, "Backend", &ctr.backend);
+                        ui.label(RichText::new("Restart Policy").size(12.0).color(TEXT_MUTED));
+                        ui.horizontal(|ui| {
+                            let policy = if ctr.restart_policy.is_empty() {
+                                "no"
+                            } else {
+                                ctr.restart_policy.as_str()
+                            };
+                            let (fg, bg) = if policy == "no" {
+                                (TEXT_SECONDARY, BG_ELEVATED)
+                            } else {
+                                (ACCENT_EMERALD, ACCENT_EMERALD_BG)
+                            };
+                            pill_badge(ui, policy, fg, bg);
+                            if ctr.restart_count > 0 {
+                                pill_badge(
+                                    ui,
+                                    &format!("restarts: {}", ctr.restart_count),
+                                    ACCENT_AMBER,
+                                    ACCENT_AMBER_BG,
+                                );
+                            }
+                        });
+                        ui.end_row();
                         info_row(
                             ui,
                             "Resources",
@@ -498,17 +514,17 @@ fn info_row(ui: &mut Ui, key: &str, value: &str) {
 
 fn render_stats_tab(app: &mut WhpxGuiApp, ui: &mut Ui, ctr: &ContainerMeta) {
     let Some(stats) = app.selected_details.stats.as_ref() else {
-        ui.label(RichText::new("Stats 데이터를 수집 중입니다...").color(TEXT_MUTED));
+        ui.label(RichText::new(app.i18n.t("containers.stats_loading")).color(TEXT_MUTED));
         return;
     };
 
     card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(
-            RichText::new(format!(
-                "{} Live Win32 Process Telemetry (실시간 자원 사용량)",
-                icons::CHART_BAR
-            ))
+            RichText::new(
+                app.i18n
+                    .tf("containers.stats_title", &[("icon", icons::CHART_BAR)]),
+            )
             .size(13.5)
             .strong()
             .color(TEXT_PRIMARY),
@@ -636,17 +652,14 @@ fn render_logs_tab(app: &mut WhpxGuiApp, ui: &mut Ui, ctr: &ContainerMeta) {
 
 fn render_exec_tab(app: &mut WhpxGuiApp, ui: &mut Ui, ctr: &ContainerMeta) {
     if ctr.status != "running" {
-        ui.label(
-            RichText::new("컨테이너가 실행 중일 때만 Exec 명령을 실행할 수 있습니다.")
-                .color(TEXT_MUTED),
-        );
+        ui.label(RichText::new(app.i18n.t("containers.exec_requires_run")).color(TEXT_MUTED));
         return;
     }
 
     ui.horizontal(|ui| {
         let resp = ui.add(
             egui::TextEdit::singleline(&mut app.exec_tab.command_input)
-                .hint_text("명령 입력 예: uname -a && id")
+                .hint_text(app.i18n.t("containers.exec_hint"))
                 .desired_width((ui.available_width() - 106.0).max(160.0)),
         );
         let run_clicked = ui.button(format!("{} Run Exec", icons::PLAY)).clicked()
@@ -686,11 +699,16 @@ fn render_exec_tab(app: &mut WhpxGuiApp, ui: &mut Ui, ctr: &ContainerMeta) {
             .id_salt("ctr_exec_scroll")
             .show(ui, |ui| {
                 let out = if app.exec_tab.last_output.is_empty() {
-                    "명령을 입력하고 Enter 또는 Run Exec를 누르면 게스트 exec agent로 즉시 실행됩니다."
+                    app.i18n.t("containers.exec_empty")
                 } else {
                     app.exec_tab.last_output.as_str()
                 };
-                ui.label(RichText::new(out).size(12.0).monospace().color(TEXT_PRIMARY));
+                ui.label(
+                    RichText::new(out)
+                        .size(12.0)
+                        .monospace()
+                        .color(TEXT_PRIMARY),
+                );
             });
     });
 }
@@ -699,19 +717,21 @@ fn render_snapshot_tab(app: &mut WhpxGuiApp, ui: &mut Ui, ctr: &ContainerMeta) {
     card_frame().show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(
-            RichText::new(format!(
-                "{} Save OpenVMM Snapshot Template (스냅샷 저장)",
-                icons::CAMERA
-            ))
+            RichText::new(
+                app.i18n
+                    .tf("containers.snap_title", &[("icon", icons::CAMERA)]),
+            )
             .size(14.0)
             .strong()
             .color(TEXT_PRIMARY),
         );
         ui.add_space(4.0);
+        let cpus_s = ctr.cpus.to_string();
+        let mem_s = ctr.memory_mib.to_string();
         ui.label(
-            RichText::new(format!(
-                "이미지 '{}' ({} vCPU, {} MiB) 기준으로 불변 OpenVMM 스냅샷 템플릿(manifest.bin / state.bin / memory.bin)을 .cache/snapshots/에 저장합니다.",
-                ctr.image, ctr.cpus, ctr.memory_mib
+            RichText::new(app.i18n.tf(
+                "containers.snap_desc",
+                &[("image", &ctr.image), ("cpus", &cpus_s), ("mem", &mem_s)],
             ))
             .size(12.5)
             .color(TEXT_SECONDARY),

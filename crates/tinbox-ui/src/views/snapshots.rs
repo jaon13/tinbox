@@ -81,13 +81,13 @@ pub fn render_snapshots_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
                 ui.add_space(36.0);
                 ui.vertical_centered(|ui| {
                     ui.label(
-                        RichText::new("저장된 OpenVMM 스냅샷 템플릿이 없습니다.")
+                        RichText::new(app.i18n.t("snapshots.empty"))
                             .size(13.5)
                             .color(TEXT_MUTED),
                     );
                     ui.add_space(4.0);
                     ui.label(
-                        RichText::new("상단의 Save Snapshot 버튼으로 부팅 완료 상태(manifest/state/memory)를 저장하면 ~33-46 ms 내 즉시 복원할 수 있습니다.")
+                        RichText::new(app.i18n.t("snapshots.empty_hint"))
                             .size(12.0)
                             .color(TEXT_MUTED),
                     );
@@ -111,10 +111,10 @@ fn render_save_bar(app: &mut WhpxGuiApp, ui: &mut Ui) {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
             ui.label(
-                RichText::new(format!(
-                    "{} Save New Snapshot (스냅샷 생성)",
-                    icons::FLOPPY_DISK
-                ))
+                RichText::new(
+                    app.i18n
+                        .tf("snapshots.title", &[("icon", icons::FLOPPY_DISK)]),
+                )
                 .size(13.5)
                 .strong()
                 .color(TEXT_PRIMARY),

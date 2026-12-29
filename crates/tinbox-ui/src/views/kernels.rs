@@ -32,7 +32,7 @@ pub fn render_kernels_view(app: &mut WhpxGuiApp, ui: &mut Ui) {
                     BG_PANEL,
                 );
                 ui.label(
-                    RichText::new("외부 Linux 커널 라이선스 분리 정책")
+                    RichText::new(app.i18n.t("kernels.policy_title"))
                         .size(13.5)
                         .strong()
                         .color(TEXT_PRIMARY),
