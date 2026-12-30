@@ -393,18 +393,33 @@ fn start_persistent_gpu_vm(spec: &mut GpuVmSpec) -> Result<ActiveGpuVm, String> 
                 ),
             }
         }
-        attach_mirrored_gpu(&sys).map_err(|e| format!("GPU mirror attach failed: {e}"))?;
+        let has_lxss_lib = spec.lxss_lib_dir.is_dir();
+        if has_lxss_lib {
+            attach_mirrored_gpu(&sys).map_err(|e| format!("GPU mirror attach failed: {e}"))?;
 
-        let nvlib_json = serde_json::to_string(&build_plan9_share_add_document(
-            "nvlib",
-            "nvlib",
-            &spec.lxss_lib_dir,
-            50001,
-            true,
-        ))
-        .map_err(|e| format!("Failed serializing nvlib Plan9 JSON: {e}"))?;
-        sys.modify(&nvlib_json, HCS_OP_TIMEOUT_MS)
-            .map_err(|e| format!("nvlib Plan9 attach failed: {e}"))?;
+            let nvlib_json = serde_json::to_string(&build_plan9_share_add_document(
+                "nvlib",
+                "nvlib",
+                &spec.lxss_lib_dir,
+                50001,
+                true,
+            ))
+            .map_err(|e| format!("Failed serializing nvlib Plan9 JSON: {e}"))?;
+            sys.modify(&nvlib_json, HCS_OP_TIMEOUT_MS)
+                .map_err(|e| format!("nvlib Plan9 attach failed: {e}"))?;
+        } else {
+            if let Err(e) = attach_mirrored_gpu(&sys) {
+                let msg = format!("GPU mirror attach skipped/failed (no lxss_lib_dir): {e}");
+                append_broker_log(spec.cache_dir.as_deref(), &msg);
+                eprintln!("[gpu-broker] {msg}");
+            }
+            let msg = format!(
+                "nvlib Plan9 attach skipped: '{}' does not exist",
+                spec.lxss_lib_dir.display()
+            );
+            append_broker_log(spec.cache_dir.as_deref(), &msg);
+            eprintln!("[gpu-broker] {msg}");
+        }
 
         if let Some(cache) = &spec.cache_dir {
             let cache_json = serde_json::to_string(&build_plan9_share_add_document(
