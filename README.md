@@ -2,7 +2,15 @@
 
 **Lightweight native Windows microVM container engine** — built in Rust on Windows Hypervisor Platform (`WHPX`) and Microsoft `OpenVMM`, featuring a persistent **Shared OpenVMM VM** default (`br0/veth` faster than WSL2, **139 MB RAM** for 5 containers), OCI Registry search & auto-pull, a pure-Rust `EROFS` image builder, a standard **MCP stdio server** (`tinbox mcp`), a Lazydocker-style TUI, and an OrbStack-style desktop GUI with Dark/Light themes and 5 languages.
 
-Dual-licensed under **`MIT OR Apache-2.0`** ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)) · **Windows 10/11 (x64)** · **MCP `2025-03-26`** · **[Official Site (GitHub Pages)](https://jaon13.github.io/tinbox/)**
+Dual-licensed under **`MIT OR Apache-2.0`** ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)) · **Windows 10/11 (x64)** · **MCP `2025-03-26`** · **[Official Site (GitHub Pages)](https://jaon13.github.io/tinbox/)** · **[Wiki (5 Languages)](https://github.com/jaon13/tinbox/wiki)**
+
+<p align="center">
+  <a href="https://youtu.be/TbDliL_o-EI">
+    <img src="https://img.youtube.com/vi/TbDliL_o-EI/maxresdefault.jpg" width="720" alt="Watch tinbox v0.3.2 24s launch demo on YouTube" />
+  </a>
+  <br />
+  <sub>🎬 <strong>24s Launch Teaser:</strong> <a href="https://youtu.be/TbDliL_o-EI"><strong>English</strong></a> · <a href="https://youtu.be/eE0p6ove6t8"><strong>한국어</strong></a></sub>
+</p>
 
 > **External Kernel Notice**: No `GPL-2.0-only` Linux kernel binary is bundled in this repository. `tinbox` runs Linux kernels across the hypervisor boundary as an external runtime dependency. See [External Runtime & License Boundary](#external-runtime--license-boundary) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 

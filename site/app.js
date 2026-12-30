@@ -16,6 +16,7 @@
       "hero.cta_rel": "Download v0.3.2",
       "hero.cta_mcp": "MCP Setup",
       "hero.cta_wiki": "Wiki",
+      "hero.cta_video": "▶ Watch Demo (24s)",
       "stat.1": "br0/veth Peak (64 MiB)",
       "stat.2": "Host RAM · 5 Containers",
       "stat.3": "Standard MCP + 4 Prompts",
@@ -140,6 +141,7 @@
       "hero.cta_rel": "v0.3.2 다운로드",
       "hero.cta_mcp": "MCP 설정",
       "hero.cta_wiki": "위키",
+      "hero.cta_video": "▶ 24초 데모 영상",
       "stat.1": "br0/veth 최고 (64 MiB)",
       "stat.2": "5컨테이너 총 호스트 RAM",
       "stat.3": "표준 MCP 도구 + 프롬프트 4개",
@@ -415,6 +417,12 @@ args = ["mcp", "--engine-root", "C:\\\\path\\\\to\\\\tinbox"]`
       : "https://github.com/jaon13/tinbox/wiki";
     document.querySelectorAll("[data-wiki-link]").forEach((a) => {
       a.setAttribute("href", wikiUrl);
+    });
+    const videoUrl = lang === "ko"
+      ? "https://youtu.be/eE0p6ove6t8"
+      : "https://youtu.be/TbDliL_o-EI";
+    document.querySelectorAll("[data-video-link]").forEach((a) => {
+      a.setAttribute("href", videoUrl);
     });
     updateGalleryImage();
     updateInstallBox();
