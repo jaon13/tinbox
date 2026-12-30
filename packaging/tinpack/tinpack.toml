@@ -1,0 +1,62 @@
+[app]
+id = "io.github.jaon13.tinbox"
+name = "Tinbox"
+version = "0.3.2"
+publisher = "jaon13"
+description_ko = "WHPX와 Microsoft OpenVMM 기반의 초경량 Windows 네이티브 microVM 컨테이너 엔진"
+description_en = "Lightweight native Windows microVM container engine powered by WHPX and Microsoft OpenVMM"
+homepage = "https://jaon13.github.io/tinbox/"
+support_url = "https://github.com/jaon13/tinbox/issues"
+
+[install]
+scope = "selectable"
+default_scope = "per_user"
+default_dir_per_user = "${scope_local_app_data}\\Programs\\Tinbox"
+default_dir_per_machine = "${scope_program_files}\\Tinbox"
+launch_exe = "tinbox-ui.exe"
+arp_icon = "../../assets/icons/tinbox.ico"
+single_instance_mutex = "Local\\TinboxTinPackSetup"
+
+[ui]
+mode = "floating_pod"
+style = "aura_orb"
+always_on_top = true
+keep_open_on_input = true
+auto_collapse_on_run = true
+
+[branding]
+accent_color = "#10B981"
+theme = "system"
+logo = "../../crates/tinbox-ui/assets/icons/tinbox-64.png"
+
+[i18n]
+default_locale = "auto"
+supported = ["ko", "en"]
+
+[[components]]
+id = "core"
+name_ko = "Tinbox 엔진 및 데스크톱 GUI"
+name_en = "Tinbox Engine & Desktop GUI"
+description_ko = "CLI, MCP 서버, TUI, 데스크톱 GUI, 게스트 musl 바이너리 및 Agent Skill 포함"
+description_en = "Includes CLI, MCP server, TUI, desktop GUI, guest musl binaries, and Agent Skill"
+source = "../../dist/tinbox-v0.3.2-x86_64-pc-windows-msvc"
+required = true
+default_selected = true
+
+[[env]]
+scope = "auto"
+name = "PATH"
+mode = "append_path"
+value = "${install_dir}"
+
+[[shortcuts]]
+location = "start_menu"
+name = "Tinbox"
+target = "${install_dir}\\tinbox-ui.exe"
+working_dir = "${install_dir}"
+
+[[shortcuts]]
+location = "desktop"
+name = "Tinbox"
+target = "${install_dir}\\tinbox-ui.exe"
+working_dir = "${install_dir}"
