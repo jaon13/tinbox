@@ -44,8 +44,7 @@ pub fn kernel_supports_erofs() -> bool {
 /// Extracts an uncompressed `EROFS_INODE_FLAT_PLAIN` image created by `tinbox` into `dest_dir`.
 pub fn extract_erofs_to_dir(erofs_path: &str, dest_dir: &str) -> Result<(), String> {
     mkdir_p(dest_dir, 0o755)?;
-    let mut file =
-        File::open(erofs_path).map_err(|e| format!("open EROFS '{erofs_path}': {e}"))?;
+    let mut file = File::open(erofs_path).map_err(|e| format!("open EROFS '{erofs_path}': {e}"))?;
     let sb = read_superblock(&mut file)?;
     let mut visited_files: HashMap<u64, String> = HashMap::new();
     extract_node(&mut file, sb, sb.root_nid, dest_dir, &mut visited_files)
@@ -254,7 +253,9 @@ fn extract_file(
                 .read(&mut buf[..to_read])
                 .map_err(|e| format!("read EROFS file '{dest_path}': {e}"))?;
             if n == 0 {
-                return Err(format!("unexpected EOF extracting EROFS file '{dest_path}'"));
+                return Err(format!(
+                    "unexpected EOF extracting EROFS file '{dest_path}'"
+                ));
             }
             out.write_all(&buf[..n])
                 .map_err(|e| format!("write extracted file '{dest_path}': {e}"))?;

@@ -220,7 +220,7 @@ impl ContainerManager {
         let br_gw: Ipv4Addr = GUEST_BRIDGE_IP
             .parse()
             .unwrap_or(Ipv4Addr::new(172, 20, 0, 1));
-        let has_bridge = sys::if_index(tinbox_proto::GUEST_BRIDGE_NAME).is_ok();
+        let has_bridge = crate::init::should_isolate_container_net();
         let cgroup_procs = format!("{cgroup_dir}/cgroup.procs");
 
         // SAFETY: fork() creates the intermediate namespace holder; all CStrings are pre-built.
@@ -478,8 +478,14 @@ fn find_record<'a>(
 
 fn inject_gpu_env(envp: &mut Vec<String>) {
     const WSL_LIB: &str = "/usr/lib/wsl/lib";
-    if let Some(entry) = envp.iter_mut().find(|kv| kv.starts_with("LD_LIBRARY_PATH=")) {
-        if !entry.split(':').any(|p| p == WSL_LIB || p == format!("LD_LIBRARY_PATH={WSL_LIB}")) {
+    if let Some(entry) = envp
+        .iter_mut()
+        .find(|kv| kv.starts_with("LD_LIBRARY_PATH="))
+    {
+        if !entry
+            .split(':')
+            .any(|p| p == WSL_LIB || p == format!("LD_LIBRARY_PATH={WSL_LIB}"))
+        {
             entry.push(':');
             entry.push_str(WSL_LIB);
         }

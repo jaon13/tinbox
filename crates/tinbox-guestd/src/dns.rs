@@ -163,6 +163,22 @@ fn forward_upstream(query: &[u8], upstream: SocketAddr) -> Option<Vec<u8>> {
     Some(buf[..n].to_vec())
 }
 
+fn resolve_upstream_dns() -> SocketAddr {
+    let ip = crate::init::active_eth0_dns()
+        .and_then(|s| s.parse::<Ipv4Addr>().ok())
+        .or_else(|| {
+            crate::init::parse_cmdline_str("tinbox.eth0_dns")
+                .and_then(|s| s.parse::<Ipv4Addr>().ok())
+        })
+        .or_else(|| {
+            crate::init::parse_cmdline_str("tinbox.eth0_gw")
+                .and_then(|s| s.parse::<Ipv4Addr>().ok())
+        })
+        .or_else(|| GUEST_ETH0_GW.parse::<Ipv4Addr>().ok())
+        .unwrap_or(Ipv4Addr::new(10, 0, 0, 1));
+    SocketAddr::from((ip, DNS_PORT))
+}
+
 pub fn serve(table: DnsTable, shutdown: Arc<AtomicBool>) {
     let bind_addr = format!("{GUEST_BRIDGE_IP}:{DNS_PORT}");
     let sock = match UdpSocket::bind(&bind_addr) {
@@ -175,9 +191,7 @@ pub fn serve(table: DnsTable, shutdown: Arc<AtomicBool>) {
     if let Err(e) = sock.set_read_timeout(Some(Duration::from_millis(250))) {
         eprintln!("[guestd] dns read timeout failed: {e}");
     }
-    let upstream: SocketAddr = format!("{GUEST_ETH0_GW}:{DNS_PORT}")
-        .parse()
-        .unwrap_or_else(|_| SocketAddr::from(([10, 0, 0, 1], DNS_PORT)));
+    let upstream = resolve_upstream_dns();
     eprintln!("[guestd] DNS server listening on {bind_addr} (upstream {upstream})");
 
     let mut buf = [0u8; 4096];

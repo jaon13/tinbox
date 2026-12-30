@@ -1,3 +1,4 @@
+mod dhcp;
 mod dns;
 mod erofs_extract;
 mod exec;
@@ -10,6 +11,7 @@ mod oci_launch;
 mod oci_mounts;
 mod proxy;
 mod rpc;
+mod scsi_fs;
 mod sys;
 mod sys_ffi;
 mod sys_fs;

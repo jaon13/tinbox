@@ -11,6 +11,7 @@ __pycache__/
 *.img
 bin/openvmm.exe
 artifacts/*.elf
+artifacts/kernel-gpu-*.bin
 artifacts/vmlinux*
 artifacts/whpx-ctr-init
 artifacts/tinbox-guestd

@@ -32,6 +32,7 @@ const BASE_DIRS: &[(&str, u32)] = &[
     ("mnt/nvlib_merged", 0o040755),
     ("mnt/nvdrivers", 0o040755),
     ("mnt/tinbox-cache", 0o040755),
+    ("mnt/scsi", 0o040755),
     ("mnt/host", 0o040755),
     ("root", 0o040700),
 ];
@@ -110,7 +111,7 @@ pub fn build_initrd_bytes(guestd_bytes: &[u8]) -> Result<Vec<u8>, String> {
 fn compute_stamp(guestd_bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(guestd_bytes);
-    hasher.update(b"\ngpu_vm_initrd_v3_cpio\n");
+    hasher.update(b"\ngpu_vm_initrd_v7_cpio\n");
     format!("{:x}", hasher.finalize())
 }
 

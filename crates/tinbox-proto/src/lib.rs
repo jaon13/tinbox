@@ -31,6 +31,15 @@ pub struct VolumeMountSpec {
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+pub struct ScsiMountSpec {
+    pub lun: u32,
+    pub container_path: String,
+    pub readonly: bool,
+    #[serde(default)]
+    pub label: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 pub struct PortSpec {
     pub host_port: u16,
     pub container_port: u16,
@@ -67,6 +76,8 @@ pub struct ContainerSpec {
     pub bind_mounts: Vec<BindMountSpec>,
     #[serde(default)]
     pub volume_mounts: Vec<VolumeMountSpec>,
+    #[serde(default)]
+    pub scsi_mounts: Vec<ScsiMountSpec>,
     #[serde(default)]
     pub ports: Vec<PortSpec>,
     #[serde(default)]
@@ -242,6 +253,12 @@ mod tests {
                 img_rel_path: "volumes/pg.img".to_string(),
                 container_path: "/var/lib/data".to_string(),
                 readonly: false,
+            }],
+            scsi_mounts: vec![ScsiMountSpec {
+                lun: 0,
+                container_path: "/models".to_string(),
+                readonly: false,
+                label: "models".to_string(),
             }],
             ports: vec![PortSpec {
                 host_port: 8080,

@@ -5,12 +5,14 @@
 //! service over a SID-restricted Named Pipe (`\\.\pipe\tinbox_gpu_broker`).
 
 pub mod broker;
+pub mod hcn;
 pub mod hcs_ffi;
 pub mod hcs_schema;
 pub mod hvsock;
 pub mod initrd;
 pub mod run;
 pub mod service;
+pub mod vhdx;
 
 use std::ffi::c_void;
 use std::fs;
@@ -40,6 +42,17 @@ pub const GPU_KERNEL_FILENAME: &str = "kernel-gpu-arm64.bin";
 /// Arch-specific signed GPU-PV kernel filename published by `jaon13/tinbox-kernels`.
 #[cfg(not(target_arch = "aarch64"))]
 pub const GPU_KERNEL_FILENAME: &str = "kernel-gpu-x64.bin";
+pub use crate::kernel::DEFAULT_GPU_KERNEL_MANIFEST_URL;
+
+/// Returns the GPU-PV kernel manifest profile matching the host architecture.
+#[must_use]
+pub fn gpu_kernel_profile_name() -> &'static str {
+    if cfg!(target_arch = "aarch64") {
+        "gpu-arm64"
+    } else {
+        "gpu-x64"
+    }
+}
 
 const REQUIRED_NV_LIBS: &[&str] = &["libcuda.so.1", "libnvidia-ml.so.1", "nvidia-smi"];
 

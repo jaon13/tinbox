@@ -4,6 +4,8 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
+use super::hcn::HnsEndpointInfo;
+
 /// Base `AF_VSOCK` port for HCS Plan9 host drive shares (`host_c`, `host_d`, ...).
 pub const GPU_HOST_DRIVE_BASE_PORT: u32 = 50010;
 
@@ -26,6 +28,7 @@ pub struct GpuVmSpec {
     pub vm_id: String,
     pub kernel_path: PathBuf,
     pub initrd_path: Option<PathBuf>,
+    pub boot_dir: Option<PathBuf>,
     pub kernel_cmdline: String,
     pub cpus: u32,
     pub memory_mib: u64,
@@ -36,6 +39,7 @@ pub struct GpuVmSpec {
     pub host_drives: Vec<char>,
     pub hvsock_sddl: Option<String>,
     pub console_pipe: Option<String>,
+    pub net_endpoint: Option<HnsEndpointInfo>,
 }
 
 impl GpuVmSpec {
@@ -53,6 +57,7 @@ impl GpuVmSpec {
             vm_id,
             kernel_path,
             initrd_path: None,
+            boot_dir: None,
             kernel_cmdline: "console=hvc0 earlyprintk=serial panic=-1".to_owned(),
             cpus: cpus.clamp(1, 64),
             memory_mib: memory_mib.clamp(256, 262_144),
@@ -63,6 +68,7 @@ impl GpuVmSpec {
             host_drives: Vec::new(),
             hvsock_sddl: None,
             console_pipe: None,
+            net_endpoint: None,
         }
     }
 
@@ -105,6 +111,7 @@ impl GpuVmSpec {
             vm_id,
             kernel_path,
             initrd_path: Some(initrd_path),
+            boot_dir: None,
             kernel_cmdline,
             cpus: cpus.clamp(1, 64),
             memory_mib: memory_mib.clamp(512, 262_144),
@@ -115,6 +122,7 @@ impl GpuVmSpec {
             host_drives: filtered_drives,
             hvsock_sddl,
             console_pipe: None,
+            net_endpoint: None,
         }
     }
 }
@@ -129,10 +137,21 @@ pub fn build_gpu_uvm_document(spec: &GpuVmSpec) -> Value {
 /// Builds an HCS Schema v2.7 JSON document for either x86_64 direct boot or ARM64 UEFI `VmbFs` boot.
 #[must_use]
 pub fn build_gpu_uvm_document_for_arch(spec: &GpuVmSpec, arm64_uefi: bool) -> Value {
+    let mut base_cmdline = spec.kernel_cmdline.clone();
+    if let Some(ep) = &spec.net_endpoint {
+        base_cmdline.push_str(&format!(
+            " tinbox.eth0_ip={}/{} tinbox.eth0_gw={} tinbox.eth0_dns={}",
+            ep.ip_address, ep.prefix_length, ep.gateway, ep.dns_server
+        ));
+        if ep.is_ics_fallback {
+            base_cmdline.push_str(" tinbox.eth0_dhcp=1");
+        }
+    }
     let chipset = if arm64_uefi {
         let root_dir = spec
-            .kernel_path
-            .parent()
+            .boot_dir
+            .as_deref()
+            .or_else(|| spec.kernel_path.parent())
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default();
         let kernel_name = spec
@@ -140,8 +159,7 @@ pub fn build_gpu_uvm_document_for_arch(spec: &GpuVmSpec, arm64_uefi: bool) -> Va
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        let mut cmdline = spec
-            .kernel_cmdline
+        let mut cmdline = base_cmdline
             .replace("console=ttyS0,115200", "console=ttyAMA0,115200")
             .replace(
                 "earlycon=uart8250,io,0x3f8,115200",
@@ -166,7 +184,7 @@ pub fn build_gpu_uvm_document_for_arch(spec: &GpuVmSpec, arm64_uefi: bool) -> Va
     } else {
         let mut linux_direct = json!({
             "KernelFilePath": spec.kernel_path.to_string_lossy(),
-            "KernelCmdLine": spec.kernel_cmdline,
+            "KernelCmdLine": base_cmdline,
         });
         if let Some(initrd) = &spec.initrd_path {
             linux_direct["InitRdPath"] = json!(initrd.to_string_lossy());
@@ -228,6 +246,19 @@ pub fn build_gpu_uvm_document_for_arch(spec: &GpuVmSpec, arm64_uefi: bool) -> Va
     })
 }
 
+/// Builds the `HcsModifyComputeSystem` payload to attach an HNS endpoint NIC after VM start.
+#[must_use]
+pub fn build_network_adapter_add_document(adapter_id: &str, ep: &HnsEndpointInfo) -> Value {
+    json!({
+        "ResourcePath": format!("VirtualMachine/Devices/NetworkAdapters/{adapter_id}"),
+        "RequestType": "Add",
+        "Settings": {
+            "EndpointId": ep.endpoint_id,
+            "MacAddress": ep.mac_address
+        }
+    })
+}
+
 /// Builds the `HcsModifyComputeSystem` payload to attach a mirrored GPU-PV adapter.
 #[must_use]
 pub fn build_gpu_mirror_modify_document(allow_vendor_extension: bool) -> Value {
@@ -279,6 +310,29 @@ pub fn build_plan9_share_add_document(
             "Port": port,
             "Flags": i32::from(read_only)
         }
+    })
+}
+
+/// Builds the `HcsModifyComputeSystem` payload to hot-attach a VHDX disk to SCSI controller 0.
+#[must_use]
+pub fn build_scsi_vhdx_add_document(lun: u32, vhdx_path: &Path, read_only: bool) -> Value {
+    json!({
+        "ResourcePath": format!("VirtualMachine/Devices/Scsi/0/Attachments/{lun}"),
+        "RequestType": "Add",
+        "Settings": {
+            "Type": "VirtualDisk",
+            "Path": vhdx_path.to_string_lossy(),
+            "ReadOnly": read_only
+        }
+    })
+}
+
+/// Builds the `HcsModifyComputeSystem` payload to detach a SCSI attachment on controller 0.
+#[must_use]
+pub fn build_scsi_vhdx_remove_document(lun: u32) -> Value {
+    json!({
+        "ResourcePath": format!("VirtualMachine/Devices/Scsi/0/Attachments/{lun}"),
+        "RequestType": "Remove"
     })
 }
 
@@ -371,7 +425,7 @@ mod tests {
 
     #[test]
     fn builds_arm64_uefi_vmbfs_boot_schema() {
-        let spec = GpuVmSpec::for_runtime(
+        let mut spec = GpuVmSpec::for_runtime(
             "12345678-1234-4123-8123-123456789abc".to_owned(),
             PathBuf::from(r"C:\tinbox\artifacts\kernel-gpu-arm64.bin"),
             PathBuf::from(r"C:\tinbox\artifacts\gpu_vm_initrd.img"),
@@ -394,6 +448,80 @@ mod tests {
         assert!(opt.contains(r"initrd=\gpu_vm_initrd.img"));
         assert!(opt.contains("console=ttyAMA0,115200"));
         assert!(opt.contains("earlycon=pl011,0xeffec000,115200"));
+
+        spec.boot_dir = Some(PathBuf::from(r"C:\tinbox\.cache\gpu_vm_boot"));
+        let doc_staged = build_gpu_uvm_document_for_arch(&spec, true);
+        assert_eq!(
+            doc_staged["VirtualMachine"]["Chipset"]["Uefi"]["BootThis"]["VmbFsRootPath"],
+            r"C:\tinbox\.cache\gpu_vm_boot"
+        );
+    }
+
+    #[test]
+    fn emits_network_adapter_and_eth0_cmdline_tokens_when_endpoint_present() {
+        let mut spec = GpuVmSpec::for_runtime(
+            "12345678-1234-4123-8123-123456789abc".to_owned(),
+            PathBuf::from(r"C:\tinbox\artifacts\kernel-gpu-x64.bin"),
+            PathBuf::from(r"C:\tinbox\.cache\gpu_vm_initrd.img"),
+            PathBuf::from(r"C:\Windows\System32\lxss\lib"),
+            Some(PathBuf::from(r"C:\tinbox\.cache")),
+            vec!['C'],
+            4,
+            8_192,
+            None,
+        );
+        spec.net_endpoint = Some(HnsEndpointInfo {
+            endpoint_id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee".to_owned(),
+            mac_address: "00-15-5D-12-34-56".to_owned(),
+            ip_address: "172.24.160.15".to_owned(),
+            prefix_length: 20,
+            gateway: "172.24.160.1".to_owned(),
+            dns_server: "172.24.160.1".to_owned(),
+            is_ics_fallback: false,
+        });
+
+        let x64_doc = build_gpu_uvm_document_for_arch(&spec, false);
+        assert!(x64_doc["VirtualMachine"]["Devices"]
+            .get("NetworkAdapters")
+            .is_none());
+        let nic_add = build_network_adapter_add_document(
+            "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+            spec.net_endpoint.as_ref().unwrap(),
+        );
+        assert_eq!(
+            nic_add["ResourcePath"],
+            "VirtualMachine/Devices/NetworkAdapters/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        );
+        assert_eq!(nic_add["RequestType"], "Add");
+        assert_eq!(
+            nic_add["Settings"]["EndpointId"],
+            "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        );
+        assert_eq!(nic_add["Settings"]["MacAddress"], "00-15-5D-12-34-56");
+        let x64_cmd = x64_doc["VirtualMachine"]["Chipset"]["LinuxKernelDirect"]["KernelCmdLine"]
+            .as_str()
+            .unwrap();
+        assert!(x64_cmd.contains("tinbox.eth0_ip=172.24.160.15/20"));
+        assert!(x64_cmd.contains("tinbox.eth0_gw=172.24.160.1"));
+        assert!(x64_cmd.contains("tinbox.eth0_dns=172.24.160.1"));
+
+        let arm_doc = build_gpu_uvm_document_for_arch(&spec, true);
+        let arm_cmd = arm_doc["VirtualMachine"]["Chipset"]["Uefi"]["BootThis"]["OptionalData"]
+            .as_str()
+            .unwrap();
+        assert!(arm_cmd.contains("tinbox.eth0_ip=172.24.160.15/20"));
+        assert!(arm_cmd.contains("tinbox.eth0_gw=172.24.160.1"));
+        assert!(arm_cmd.contains("tinbox.eth0_dns=172.24.160.1"));
+        assert!(!x64_cmd.contains("tinbox.eth0_dhcp=1"));
+
+        if let Some(ep) = spec.net_endpoint.as_mut() {
+            ep.is_ics_fallback = true;
+        }
+        let dhcp_doc = build_gpu_uvm_document_for_arch(&spec, false);
+        let dhcp_cmd = dhcp_doc["VirtualMachine"]["Chipset"]["LinuxKernelDirect"]["KernelCmdLine"]
+            .as_str()
+            .unwrap();
+        assert!(dhcp_cmd.contains("tinbox.eth0_dhcp=1"));
     }
 
     #[test]
@@ -436,5 +564,29 @@ mod tests {
             false,
         );
         assert_eq!(rw["Settings"]["Flags"], 0);
+
+        let scsi_add = build_scsi_vhdx_add_document(
+            3,
+            Path::new(r"D:\tinbox\.cache\gpu_volumes\m.vhdx"),
+            false,
+        );
+        assert_eq!(
+            scsi_add["ResourcePath"],
+            "VirtualMachine/Devices/Scsi/0/Attachments/3"
+        );
+        assert_eq!(scsi_add["RequestType"], "Add");
+        assert_eq!(scsi_add["Settings"]["Type"], "VirtualDisk");
+        assert_eq!(
+            scsi_add["Settings"]["Path"],
+            r"D:\tinbox\.cache\gpu_volumes\m.vhdx"
+        );
+        assert_eq!(scsi_add["Settings"]["ReadOnly"], false);
+
+        let scsi_rm = build_scsi_vhdx_remove_document(3);
+        assert_eq!(
+            scsi_rm["ResourcePath"],
+            "VirtualMachine/Devices/Scsi/0/Attachments/3"
+        );
+        assert_eq!(scsi_rm["RequestType"], "Remove");
     }
 }

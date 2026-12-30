@@ -11,13 +11,14 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tinbox_proto::{
     encode_proxy_header, BindMountSpec, ContainerSpec, GuestRequest, GuestResponse, PortSpec,
-    VolumeMountSpec, GUEST_PROXY_VSOCK_PORT,
+    ScsiMountSpec, GUEST_PROXY_VSOCK_PORT,
 };
 
 use super::broker::{call_default_broker, GpuBrokerRequest, GpuBrokerResponse};
 use super::detect_gpu_env;
 use super::hvsock::{connect_hvsock, rpc_hvsock_call};
 use super::initrd::ensure_gpu_vm_initrd;
+use super::vhdx::{ensure_dynamic_vhdx, gpu_volume_vhdx_path, DEFAULT_GPU_VOLUME_SIZE_GIB};
 use crate::oci::store::LocalImageRecord;
 use crate::shared_vm::{fixed_host_drives, rel_path_from_cache, windows_path_to_guest_bind};
 use crate::tty::query_console_size;
@@ -28,7 +29,7 @@ const GUEST_BOOT_TIMEOUT: Duration = Duration::from_secs(20);
 const RPC_TIMEOUT: Duration = Duration::from_secs(30);
 const RELAY_BUF_SIZE: usize = 64 * 1024;
 
-/// Options for executing a container inside the HCS GPU-PV UtilityVM.
+/// Options for executing a container inside the HCS UtilityVM (optionally with GPU-PV).
 #[derive(Debug, Clone)]
 pub struct GpuRunOptions {
     pub image_ref: String,
@@ -51,6 +52,7 @@ pub struct GpuRunOptions {
     pub cols: Option<u16>,
     pub rows: Option<u16>,
     pub json_mode: bool,
+    pub enable_gpu: bool,
 }
 
 struct GpuPortForwardGuard {
@@ -167,25 +169,30 @@ fn relay_tcp_to_hvsock(
     }
 }
 
+struct PendingScsiMount {
+    vol_name: String,
+    vhdx_path: PathBuf,
+    container_path: String,
+}
+
 fn resolve_gpu_mounts(
     engine_root: &Path,
     volumes: &[(PathBuf, String)],
-) -> Result<(Vec<BindMountSpec>, Vec<VolumeMountSpec>), String> {
-    let vol_store = VolumeStore::from_engine_root(engine_root);
+) -> Result<(Vec<BindMountSpec>, Vec<PendingScsiMount>), String> {
     let mut bind_mounts = Vec::new();
-    let mut volume_mounts = Vec::new();
+    let mut pending_scsi = Vec::new();
     for (host_part, guest_dir) in volumes {
         let host_str = host_part.to_string_lossy();
         if VolumeStore::is_named_volume_token(&host_str) {
-            if let Ok(Some(vrec)) = vol_store.find(&host_str) {
-                let img_rel = rel_path_from_cache(engine_root, Path::new(&vrec.path))?;
-                volume_mounts.push(VolumeMountSpec {
-                    img_rel_path: img_rel,
-                    container_path: guest_dir.clone(),
-                    readonly: false,
-                });
-                continue;
-            }
+            VolumeStore::validate_name(&host_str)?;
+            let vhdx_path = gpu_volume_vhdx_path(engine_root, &host_str);
+            ensure_dynamic_vhdx(&vhdx_path, DEFAULT_GPU_VOLUME_SIZE_GIB)?;
+            pending_scsi.push(PendingScsiMount {
+                vol_name: host_str.into_owned(),
+                vhdx_path,
+                container_path: guest_dir.clone(),
+            });
+            continue;
         }
         let host_guest_path = windows_path_to_guest_bind(host_part)?;
         bind_mounts.push(BindMountSpec {
@@ -194,7 +201,7 @@ fn resolve_gpu_mounts(
             readonly: false,
         });
     }
-    Ok((bind_mounts, volume_mounts))
+    Ok((bind_mounts, pending_scsi))
 }
 
 fn generate_container_id() -> String {
@@ -317,16 +324,30 @@ pub fn run_gpu_container(
     opts: GpuRunOptions,
 ) -> ExitCode {
     let st = detect_gpu_env(engine_root);
-    if !st.computecore_available || !st.lxss_lib_exists || !st.missing_nvidia_libs.is_empty() {
-        eprintln!(
-            "GPU-PV (--gpu) prerequisites are missing on this host. Run `tinbox gpu status` for details."
-        );
+    let gpu_prereqs_ok =
+        !opts.enable_gpu || (st.lxss_lib_exists && st.missing_nvidia_libs.is_empty());
+    if !st.computecore_available || !gpu_prereqs_ok {
+        if opts.enable_gpu {
+            eprintln!(
+                "GPU-PV (--gpu) prerequisites are missing on this host. Run `tinbox gpu status` for details."
+            );
+        } else {
+            eprintln!(
+                "HCS UtilityVM prerequisites (computecore.dll) are missing on this host. Run `tinbox gpu status` for details."
+            );
+        }
         return ExitCode::FAILURE;
     }
     if !st.broker_pipe_live {
-        eprintln!(
-            "GPU-PV (--gpu) requires TinboxGpuBroker running: run `tinbox gpu install-service` once (1 UAC prompt)."
-        );
+        if opts.enable_gpu {
+            eprintln!(
+                "GPU-PV (--gpu) requires TinboxGpuBroker running: run `tinbox gpu install-service` once (1 UAC prompt)."
+            );
+        } else {
+            eprintln!(
+                "HCS UtilityVM backend requires TinboxGpuBroker running: run `tinbox gpu install-service` once (1 UAC prompt)."
+            );
+        }
         return ExitCode::FAILURE;
     }
     let Some(kernel_path) = st.kernel_path else {
@@ -348,7 +369,7 @@ pub fn run_gpu_container(
             return ExitCode::FAILURE;
         }
     };
-    let (bind_mounts, volume_mounts) = match resolve_gpu_mounts(engine_root, &opts.volumes) {
+    let (bind_mounts, pending_scsi) = match resolve_gpu_mounts(engine_root, &opts.volumes) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("GPU-PV mount error: {e}");
@@ -356,6 +377,7 @@ pub fn run_gpu_container(
         }
     };
 
+    let requested_mem_mib = opts.memory_vm_mib.max(4096);
     let runtime_id = match call_default_broker(&GpuBrokerRequest::EnsureVm {
         kernel_path,
         initrd_path: initrd_path.to_string_lossy().into_owned(),
@@ -363,9 +385,20 @@ pub fn run_gpu_container(
         cache_dir: cache_dir.to_string_lossy().into_owned(),
         host_drives: fixed_host_drives(),
         cpus: opts.cpus_vm.clamp(1, 64),
-        memory_mib: opts.memory_vm_mib.max(4096),
+        memory_mib: requested_mem_mib,
     }) {
-        Ok(GpuBrokerResponse::VmReady { runtime_id, .. }) => runtime_id,
+        Ok(GpuBrokerResponse::VmReady {
+            runtime_id,
+            current_memory_mib,
+            ..
+        }) => {
+            if current_memory_mib > 0 && current_memory_mib < requested_mem_mib {
+                eprintln!(
+                    "[gpu] active GPU VM has {current_memory_mib} MiB (< requested {requested_mem_mib} MiB); stop active GPU containers or run `tinbox gpu stop-vm` to resize"
+                );
+            }
+            runtime_id
+        }
         Ok(GpuBrokerResponse::Error { message }) => {
             eprintln!("GPU-PV VM startup failed: {message}");
             return ExitCode::FAILURE;
@@ -379,6 +412,42 @@ pub fn run_gpu_container(
             return ExitCode::FAILURE;
         }
     };
+
+    let mut scsi_mounts = Vec::with_capacity(pending_scsi.len());
+    for pm in pending_scsi {
+        let PendingScsiMount {
+            vol_name,
+            vhdx_path,
+            container_path,
+        } = pm;
+        match call_default_broker(&GpuBrokerRequest::AttachScsiVhdx {
+            vhdx_path: vhdx_path.to_string_lossy().into_owned(),
+            read_only: false,
+        }) {
+            Ok(GpuBrokerResponse::ScsiAttached { lun, .. }) => {
+                scsi_mounts.push(ScsiMountSpec {
+                    lun,
+                    container_path,
+                    readonly: false,
+                    label: vol_name,
+                });
+            }
+            Ok(GpuBrokerResponse::Error { message }) => {
+                eprintln!("GPU-PV SCSI volume '{vol_name}' attach failed: {message}");
+                return ExitCode::FAILURE;
+            }
+            Ok(other) => {
+                eprintln!(
+                    "Unexpected broker response attaching SCSI volume '{vol_name}': {other:?}"
+                );
+                return ExitCode::FAILURE;
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                return ExitCode::FAILURE;
+            }
+        }
+    }
 
     let console_log_path = cache_dir.join("gpu_vm_console.log");
     if let Err(e) = wait_for_guest_ping(&runtime_id, GUEST_BOOT_TIMEOUT, &console_log_path) {
@@ -427,7 +496,8 @@ pub fn run_gpu_container(
         user: opts.user,
         hostname: opts.hostname,
         bind_mounts,
-        volume_mounts,
+        volume_mounts: Vec::new(),
+        scsi_mounts,
         ports,
         cpus: None,
         memory_mib: None,
@@ -440,7 +510,7 @@ pub fn run_gpu_container(
         cols: opts.cols.unwrap_or(auto_cols),
         rows: opts.rows.unwrap_or(auto_rows),
         detached: opts.detach,
-        gpu: true,
+        gpu: opts.enable_gpu,
     };
 
     let info = match rpc_hvsock_call(&runtime_id, &GuestRequest::RunContainer(spec), RPC_TIMEOUT) {

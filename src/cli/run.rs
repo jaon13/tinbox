@@ -190,6 +190,22 @@ fn run_with_openvmm_backend(
     }
 }
 
+fn should_use_arm64_hcs_fallback(
+    is_aarch64: bool,
+    isolate: bool,
+    backend_override: Option<VmmBackend>,
+    kernel_override: bool,
+    restore_snapshot: bool,
+    openvmm_available: bool,
+) -> bool {
+    is_aarch64
+        && !isolate
+        && backend_override != Some(VmmBackend::Whpx)
+        && !kernel_override
+        && !restore_snapshot
+        && !openvmm_available
+}
+
 pub(crate) fn cmd_run(args: &[String]) -> ExitCode {
     let parsed = match parse_run_args(args) {
         Ok(p) => p,
@@ -257,7 +273,19 @@ pub(crate) fn cmd_run(args: &[String]) -> ExitCode {
     };
 
     let settings = tinbox::settings::load_settings(&engine_root);
-    if parsed.gpu {
+    let arm64_hcs_fallback = cfg!(target_arch = "aarch64")
+        && should_use_arm64_hcs_fallback(
+            true,
+            parsed.isolate,
+            parsed.backend_override,
+            parsed.kernel_override.is_some(),
+            parsed.restore_snapshot.is_some(),
+            resolve_openvmm_bin(&engine_root, parsed.openvmm_bin.as_deref()).is_ok(),
+        );
+    if parsed.gpu || arm64_hcs_fallback {
+        if arm64_hcs_fallback && !parsed.gpu && !parsed.json_mode {
+            eprintln!("[arm64] openvmm.exe not found; routing container to HCS UtilityVM backend");
+        }
         return tinbox::gpu::run::run_gpu_container(
             &engine_root,
             &rec,
@@ -282,6 +310,7 @@ pub(crate) fn cmd_run(args: &[String]) -> ExitCode {
                 cols: parsed.cols,
                 rows: parsed.rows,
                 json_mode: parsed.json_mode,
+                enable_gpu: parsed.gpu,
             },
         );
     }
@@ -419,5 +448,48 @@ pub(crate) fn cmd_run(args: &[String]) -> ExitCode {
             resolved_kernel.path,
             PathBuf::from(&rec.erofs_path),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arm64_hcs_fallback_triggers_only_when_no_openvmm_or_override() {
+        assert!(should_use_arm64_hcs_fallback(
+            true, false, None, false, false, false
+        ));
+        assert!(should_use_arm64_hcs_fallback(
+            true,
+            false,
+            Some(VmmBackend::OpenVmm),
+            false,
+            false,
+            false
+        ));
+        assert!(!should_use_arm64_hcs_fallback(
+            false, false, None, false, false, false
+        ));
+        assert!(!should_use_arm64_hcs_fallback(
+            true, false, None, false, false, true
+        ));
+        assert!(!should_use_arm64_hcs_fallback(
+            true, true, None, false, false, false
+        ));
+        assert!(!should_use_arm64_hcs_fallback(
+            true,
+            false,
+            Some(VmmBackend::Whpx),
+            false,
+            false,
+            false
+        ));
+        assert!(!should_use_arm64_hcs_fallback(
+            true, false, None, true, false, false
+        ));
+        assert!(!should_use_arm64_hcs_fallback(
+            true, false, None, false, true, false
+        ));
     }
 }

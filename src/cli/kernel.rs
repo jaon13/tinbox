@@ -1,7 +1,9 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use tinbox::kernel::{kernel_fetch, kernel_set, kernel_status, KernelFetchOptions};
+use tinbox::kernel::{
+    fetch_gpu_kernel, kernel_fetch, kernel_set, kernel_status, KernelFetchOptions,
+};
 use tinbox::oci::store::ImageStore;
 use tinbox::vmm::VmmBackend;
 
@@ -132,6 +134,7 @@ fn cmd_kernel_set(engine_root: &Path, args: &[String]) -> ExitCode {
 
 fn cmd_kernel_fetch(engine_root: &Path, args: &[String]) -> ExitCode {
     let mut opts = KernelFetchOptions::default();
+    let mut gpu_profile: Option<String> = None;
     let mut json_mode = false;
 
     let mut i = 0usize;
@@ -148,11 +151,25 @@ fn cmd_kernel_fetch(engine_root: &Path, args: &[String]) -> ExitCode {
                 i += 1;
             }
             "--profile" | "--backend" => {
-                let Some(v) = args.get(i + 1).and_then(|s| VmmBackend::parse(s)) else {
-                    eprintln!("Invalid or missing value for --profile (expected: whpx | openvmm)");
+                let Some(raw) = args.get(i + 1) else {
+                    eprintln!(
+                        "Invalid or missing value for --profile (expected: whpx | openvmm | gpu | gpu-x64 | gpu-arm64)"
+                    );
                     return ExitCode::FAILURE;
                 };
-                opts.profile = Some(v);
+                let lowered = raw.trim().to_ascii_lowercase();
+                if matches!(lowered.as_str(), "gpu" | "gpu-x64" | "gpu-arm64") {
+                    gpu_profile = Some(lowered);
+                    opts.profile = None;
+                } else if let Some(v) = VmmBackend::parse(raw) {
+                    opts.profile = Some(v);
+                    gpu_profile = None;
+                } else {
+                    eprintln!(
+                        "Invalid or missing value for --profile (expected: whpx | openvmm | gpu | gpu-x64 | gpu-arm64)"
+                    );
+                    return ExitCode::FAILURE;
+                }
                 i += 1;
             }
             "--pubkey" => {
@@ -203,11 +220,37 @@ fn cmd_kernel_fetch(engine_root: &Path, args: &[String]) -> ExitCode {
         i += 1;
     }
 
-    let report = match kernel_fetch(engine_root, &opts) {
-        Ok(r) => r,
-        Err(err) => {
-            eprintln!("Error fetching kernel: {err}");
+    let report = if let Some(profile) = gpu_profile.as_deref() {
+        if opts.direct_url.is_some()
+            || opts.base_url.is_some()
+            || opts.expected_sha256.is_some()
+            || opts.out_path.is_some()
+        {
+            eprintln!(
+                "GPU kernel profile '{profile}' does not support --url, --base-url, --sha256, or --out"
+            );
             return ExitCode::FAILURE;
+        }
+        match fetch_gpu_kernel(
+            engine_root,
+            opts.manifest_url.as_deref(),
+            Some(profile),
+            opts.pubkey.as_deref(),
+            opts.allow_unsigned,
+        ) {
+            Ok(r) => r,
+            Err(err) => {
+                eprintln!("Error fetching GPU kernel: {err}");
+                return ExitCode::FAILURE;
+            }
+        }
+    } else {
+        match kernel_fetch(engine_root, &opts) {
+            Ok(r) => r,
+            Err(err) => {
+                eprintln!("Error fetching kernel: {err}");
+                return ExitCode::FAILURE;
+            }
         }
     };
 

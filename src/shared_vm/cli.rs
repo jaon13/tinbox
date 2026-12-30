@@ -266,6 +266,7 @@ pub fn run_via_shared_vm(
         hostname: opts.hostname,
         bind_mounts,
         volume_mounts,
+        scsi_mounts: Vec::new(),
         ports,
         cpus: opts.cpus,
         memory_mib: opts.memory_mib,

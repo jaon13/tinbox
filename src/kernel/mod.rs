@@ -6,12 +6,14 @@
 
 mod config;
 mod fetch;
+mod gpu_fetch;
 
 pub use config::{
     inspect_kernel_file, kernel_config_path, kernel_set, kernel_status, load_kernel_config,
     resolve_kernel_path, save_kernel_config,
 };
 pub use fetch::{kernel_fetch, resolve_pubkey, verify_and_parse_manifest};
+pub use gpu_fetch::fetch_gpu_kernel;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -28,6 +30,10 @@ pub const KERNEL_LICENSE_NOTICE: &str =
 /// `jaon13/tinbox-kernels` official releases.
 pub const DEFAULT_KERNEL_RELEASE_PUBKEY_HEX: &str =
     "ae0c25155b7d24e235d5c1586f68c478767b3e4a554095a9e034e227234b5f3e";
+
+/// Default signed GPU-PV kernel release manifest URL (`jaon13/tinbox-kernels`).
+pub const DEFAULT_GPU_KERNEL_MANIFEST_URL: &str =
+    "https://github.com/jaon13/tinbox-kernels/releases/download/gpu-kernels-v6.18.68.2-r1/kernels-manifest.json";
 
 /// Known SHA-256 of the reference Stage 7 `vmlinux-engine.elf` (Linux 6.12.123).
 pub const KNOWN_WHPX_KERNEL_SHA256: &str =

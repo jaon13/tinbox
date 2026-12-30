@@ -10,12 +10,16 @@ pub const SOCK_STREAM: c_int = 1;
 pub const SOCK_DGRAM: c_int = 2;
 pub const SOCK_RAW: c_int = 3;
 pub const IPPROTO_TCP: c_int = 6;
+pub const IPPROTO_UDP: c_int = 17;
 pub const IPPROTO_RAW: c_int = 255;
 
 pub const SOL_SOCKET: c_int = 1;
 pub const SO_REUSEADDR: c_int = 2;
+pub const SO_BROADCAST: c_int = 6;
 pub const SO_SNDBUF: c_int = 7;
 pub const SO_RCVBUF: c_int = 8;
+pub const SO_RCVTIMEO: c_int = 20;
+pub const SO_BINDTODEVICE: c_int = 25;
 pub const TCP_NODELAY: c_int = 1;
 pub const SO_VM_SOCKETS_BUFFER_SIZE: c_int = 0;
 pub const SO_VM_SOCKETS_BUFFER_MIN_SIZE: c_int = 1;
@@ -238,6 +242,13 @@ pub struct TimeSpec {
     pub tv_nsec: i64,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct TimeVal {
+    pub tv_sec: i64,
+    pub tv_usec: i64,
+}
+
 #[cfg(target_arch = "x86_64")]
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -360,6 +371,22 @@ extern "C" {
     pub fn connect(fd: c_int, addr: *const c_void, addrlen: u32) -> c_int;
     pub fn send(fd: c_int, buf: *const c_void, len: usize, flags: c_int) -> isize;
     pub fn recv(fd: c_int, buf: *mut c_void, len: usize, flags: c_int) -> isize;
+    pub fn sendto(
+        fd: c_int,
+        buf: *const c_void,
+        len: usize,
+        flags: c_int,
+        addr: *const c_void,
+        addrlen: u32,
+    ) -> isize;
+    pub fn recvfrom(
+        fd: c_int,
+        buf: *mut c_void,
+        len: usize,
+        flags: c_int,
+        addr: *mut c_void,
+        addrlen: *mut u32,
+    ) -> isize;
     pub fn shutdown(fd: c_int, how: c_int) -> c_int;
     pub fn setsockopt(
         fd: c_int,

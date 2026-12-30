@@ -14,7 +14,7 @@ use std::net::Ipv4Addr;
 use std::path::Path;
 use std::thread;
 use std::time::Duration;
-use tinbox_proto::{BindMountSpec, ContainerSpec, GUEST_BRIDGE_IP};
+use tinbox_proto::{BindMountSpec, ContainerSpec};
 
 pub struct ContainerMounts {
     pub ctr_dir: String,
@@ -83,7 +83,10 @@ fn mount_rootfs_and_volumes(
         mount_fs(&erofs_loop, &cm.lower_dir, "erofs", MS_RDONLY, None)?;
         cm.mounted_paths.push(cm.lower_dir.clone());
     } else {
-        eprintln!("[guestd] kernel lacks built-in erofs; extracting {erofs_path} -> {}", cm.lower_dir);
+        eprintln!(
+            "[guestd] kernel lacks built-in erofs; extracting {erofs_path} -> {}",
+            cm.lower_dir
+        );
         crate::erofs_extract::extract_erofs_to_dir(&erofs_path, &cm.lower_dir)?;
     }
 
@@ -113,6 +116,17 @@ fn mount_rootfs_and_volumes(
                 .map_err(|e2| format!("volume mount {img_path} failed: {e}; {e2}"))?;
         }
         cm.mounted_paths.push(target);
+    }
+
+    // High-speed HCS SCSI VHDX volumes formatted as sparse flex_bg ext2 and mounted via ext4.
+    for sm in &spec.scsi_mounts {
+        let host_mount = crate::scsi_fs::ensure_scsi_lun_mounted(sm.lun, sm.readonly, &sm.label)?;
+        let scsi_bm = BindMountSpec {
+            host_guest_path: host_mount,
+            container_path: sm.container_path.clone(),
+            readonly: sm.readonly,
+        };
+        apply_bind_mount(&scsi_bm, cm)?;
     }
 
     // Optional GPU-PV passthrough mounts (`/dev/dxg` and read-only `/usr/lib/wsl/lib`).
@@ -196,10 +210,13 @@ fn write_container_etc(spec: &ContainerSpec, ip: Ipv4Addr, merged: &str) -> Resu
     }
     hosts.push('\n');
     write_file_str(&format!("{etc_dir}/hosts"), &hosts)?;
-    write_file_str(
-        &format!("{etc_dir}/resolv.conf"),
-        &format!("nameserver {GUEST_BRIDGE_IP}\noptions ndots:0\n"),
-    )?;
+    let dns = crate::init::effective_container_dns();
+    let resolv = if !crate::init::should_isolate_container_net() && dns != "1.1.1.1" {
+        format!("nameserver {dns}\nnameserver 1.1.1.1\noptions ndots:0\n")
+    } else {
+        format!("nameserver {dns}\noptions ndots:0\n")
+    };
+    write_file_str(&format!("{etc_dir}/resolv.conf"), &resolv)?;
     write_file_str(&format!("{etc_dir}/hostname"), &format!("{hostname}\n"))?;
     Ok(())
 }

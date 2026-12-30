@@ -115,17 +115,14 @@ pub fn kernel_fetch(
     )
 }
 
-fn fetch_from_signed_manifest(
-    engine_root: &Path,
+pub(super) fn fetch_and_verify_manifest(
     manifest_url: &str,
-    opts: &KernelFetchOptions,
-) -> Result<KernelFetchReport, String> {
-    validate_http_url(manifest_url)?;
-
-    let profile = opts.profile.unwrap_or(VmmBackend::Whpx);
+    pubkey: Option<&str>,
+    allow_unsigned: bool,
+) -> Result<(bool, Option<String>, KernelReleaseManifest), String> {
     let manifest_bytes = download_bytes(manifest_url, 1024 * 1024)?;
 
-    let (ed25519_verified, pubkey_hex, manifest) = if opts.allow_unsigned {
+    if allow_unsigned {
         let parsed: KernelReleaseManifest = serde_json::from_slice(&manifest_bytes)
             .map_err(|e| format!("Failed to parse kernels-manifest.json: {e}"))?;
         if parsed.schema_version != 1 {
@@ -134,16 +131,28 @@ fn fetch_from_signed_manifest(
                 parsed.schema_version
             ));
         }
-        (false, None, parsed)
+        Ok((false, None, parsed))
     } else {
-        let (pubkey_bytes, pubkey_hex) = resolve_pubkey(opts.pubkey.as_deref())?;
+        let (pubkey_bytes, pubkey_hex) = resolve_pubkey(pubkey)?;
         let sig_url = format!("{manifest_url}.sig");
         let sig_bytes = download_bytes(&sig_url, 4096)?;
         let sig_text = String::from_utf8(sig_bytes)
             .map_err(|e| format!("Signature file '{sig_url}' is not valid UTF-8: {e}"))?;
         let parsed = verify_and_parse_manifest(&manifest_bytes, &sig_text, &pubkey_bytes)?;
-        (true, Some(pubkey_hex), parsed)
-    };
+        Ok((true, Some(pubkey_hex), parsed))
+    }
+}
+
+fn fetch_from_signed_manifest(
+    engine_root: &Path,
+    manifest_url: &str,
+    opts: &KernelFetchOptions,
+) -> Result<KernelFetchReport, String> {
+    validate_http_url(manifest_url)?;
+
+    let profile = opts.profile.unwrap_or(VmmBackend::Whpx);
+    let (ed25519_verified, pubkey_hex, manifest) =
+        fetch_and_verify_manifest(manifest_url, opts.pubkey.as_deref(), opts.allow_unsigned)?;
 
     let entry = manifest.kernels.get(profile.as_str()).ok_or_else(|| {
         format!(
@@ -297,7 +306,16 @@ fn validate_http_url(raw_url: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn cleanup_tmp(path: &Path) {
+pub(super) fn validate_https_url(raw_url: &str) -> Result<(), String> {
+    if !raw_url.starts_with("https://") {
+        return Err(format!(
+            "Unsupported kernel URL '{raw_url}': expected https://"
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn cleanup_tmp(path: &Path) {
     if path.exists() {
         if let Err(rm_err) = fs::remove_file(path) {
             eprintln!(
@@ -345,7 +363,7 @@ fn download_bytes(url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn download_to_file(url: &str, dest: &Path) -> Result<(), String> {
+pub(super) fn download_to_file(url: &str, dest: &Path) -> Result<(), String> {
     let agent = build_http_agent(120)?;
     let resp = agent
         .get(url)

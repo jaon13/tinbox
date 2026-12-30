@@ -13,6 +13,7 @@ use tinbox::gpu::service::{
     uninstall_service,
 };
 use tinbox::gpu::{detect_gpu_env, DEFAULT_GPU_BROKER_PIPE, GPU_SERVICE_NAME};
+use tinbox::kernel::fetch_gpu_kernel;
 use tinbox::oci::store::ImageStore;
 use tinbox::win_pipe::current_user_sid;
 
@@ -20,23 +21,28 @@ use super::spec_parse::print_json;
 
 pub(crate) fn cmd_gpu(args: &[String]) -> ExitCode {
     let json_mode = args.iter().any(|a| a == "--json");
-    let sub = args
-        .iter()
-        .find(|a| !a.starts_with('-'))
+    let sub_idx = args.iter().position(|a| !a.starts_with('-'));
+    let sub = sub_idx
+        .and_then(|i| args.get(i))
         .map(String::as_str)
         .unwrap_or("status");
+    let rest = match sub_idx {
+        Some(i) => &args[i + 1..],
+        None => &[],
+    };
     let engine_root = ImageStore::default_engine_root();
 
     match sub {
         "status" => cmd_gpu_status(&engine_root, json_mode),
         "probe" => cmd_gpu_probe(&engine_root, json_mode),
         "stop-vm" => cmd_gpu_stop_vm(json_mode),
+        "fetch-kernel" => cmd_gpu_fetch_kernel(&engine_root, rest, json_mode),
         "install-service" => cmd_gpu_install_service(&engine_root),
         "uninstall-service" => cmd_gpu_uninstall_service(),
         other => {
             eprintln!("Unknown gpu subcommand: {other}");
             eprintln!(
-                "Usage: tinbox gpu <status|probe|stop-vm|install-service|uninstall-service> [--json]"
+                "Usage: tinbox gpu <status|probe|stop-vm|fetch-kernel|install-service|uninstall-service> [--json]"
             );
             ExitCode::FAILURE
         }
@@ -194,6 +200,92 @@ fn cmd_gpu_probe(engine_root: &std::path::Path, json_mode: bool) -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn cmd_gpu_fetch_kernel(
+    engine_root: &std::path::Path,
+    args: &[String],
+    mut json_mode: bool,
+) -> ExitCode {
+    let mut manifest_url: Option<String> = None;
+    let mut profile: Option<String> = None;
+    let mut pubkey: Option<String> = None;
+    let mut allow_unsigned = false;
+
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--json" => json_mode = true,
+            "--allow-unsigned" => allow_unsigned = true,
+            "--manifest" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("Missing value for --manifest <url>");
+                    return ExitCode::FAILURE;
+                };
+                manifest_url = Some(v.clone());
+                i += 1;
+            }
+            "--profile" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("Missing value for --profile (expected: gpu-x64 | gpu-arm64)");
+                    return ExitCode::FAILURE;
+                };
+                profile = Some(v.clone());
+                i += 1;
+            }
+            "--pubkey" => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("Missing value for --pubkey <hex|path>");
+                    return ExitCode::FAILURE;
+                };
+                pubkey = Some(v.clone());
+                i += 1;
+            }
+            other => {
+                eprintln!("Unknown gpu fetch-kernel argument: {other}");
+                eprintln!(
+                    "Usage: tinbox gpu fetch-kernel [--manifest <url>] [--profile gpu-x64|gpu-arm64] [--pubkey <hex|path>] [--allow-unsigned] [--json]"
+                );
+                return ExitCode::FAILURE;
+            }
+        }
+        i += 1;
+    }
+
+    let report = match fetch_gpu_kernel(
+        engine_root,
+        manifest_url.as_deref(),
+        profile.as_deref(),
+        pubkey.as_deref(),
+        allow_unsigned,
+    ) {
+        Ok(r) => r,
+        Err(err) => {
+            eprintln!("Error fetching GPU kernel: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
+    if json_mode {
+        return print_json(&report);
+    }
+    println!("{}", report.license_notice);
+    if let Some(info) = &report.inspection {
+        println!(
+            "Fetched GPU-PV kernel (profile={}): {}",
+            report.profile.as_deref().unwrap_or("gpu"),
+            info.path
+        );
+        println!(
+            "  size={} B, sha256={}, ed25519_verified={}, sha256_verified={}, elf64_x86_64={}",
+            info.size_bytes,
+            info.sha256,
+            report.ed25519_verified,
+            report.sha256_verified,
+            report.elf64_x86_64
+        );
+    }
+    ExitCode::SUCCESS
 }
 
 fn cmd_gpu_stop_vm(json_mode: bool) -> ExitCode {

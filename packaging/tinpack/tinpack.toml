@@ -1,7 +1,7 @@
 [app]
 id = "io.github.jaon13.tinbox"
 name = "Tinbox"
-version = "0.3.2"
+version = "0.4.0"
 publisher = "jaon13"
 description_ko = "WHPX와 Microsoft OpenVMM 기반의 초경량 Windows 네이티브 microVM 컨테이너 엔진"
 description_en = "Lightweight native Windows microVM container engine powered by WHPX and Microsoft OpenVMM"
@@ -39,7 +39,7 @@ name_ko = "Tinbox 엔진 및 데스크톱 GUI"
 name_en = "Tinbox Engine & Desktop GUI"
 description_ko = "CLI, MCP 서버, TUI, 데스크톱 GUI, 게스트 musl 바이너리 및 Agent Skill 포함"
 description_en = "Includes CLI, MCP server, TUI, desktop GUI, guest musl binaries, and Agent Skill"
-source = "../../dist/tinbox-v0.3.2-x86_64-pc-windows-msvc"
+source = "../../dist/tinbox-v0.4.0-x86_64-pc-windows-msvc"
 required = true
 default_selected = true
 

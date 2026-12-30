@@ -83,6 +83,8 @@ jobs:
           if-no-files-found: error
 
       - name: Compile static tinbox-guestd ARM64 (Rust musl)
+        env:
+          RUSTFLAGS: "-C target-feature=+crt-static -C linker-flavor=ld.lld"
         run: |
           set -euo pipefail
           cargo build --release --manifest-path crates/tinbox-guestd/Cargo.toml --target aarch64-unknown-linux-musl
@@ -155,6 +157,50 @@ jobs:
       - name: Package ZIP, Windows Installer & SHA256SUMS (Python)
         run: python scripts/build_release.py --version "${{ steps.meta.outputs.tag }}" --skip-build --installer
 
+      - name: Build TinPack self-extracting installer (Option A)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $appVer = $tag.TrimStart('v', 'V')
+          $repoPosix = $PWD.Path.Replace('\', '/')
+          $tpDir = Join-Path $env:RUNNER_TEMP "tinpack-cli"
+          $tpZip = Join-Path $env:RUNNER_TEMP "tinpack-v0.1.0.zip"
+          if (Test-Path $tpDir) { Remove-Item -Recurse -Force $tpDir }
+          New-Item -ItemType Directory -Force -Path $tpDir | Out-Null
+
+          $tpUrl = "https://github.com/jaon13/tinpack/releases/download/v0.1.0/tinpack-v0.1.0-x86_64-pc-windows-msvc.zip"
+          Write-Host "Downloading TinPack CLI from $tpUrl..."
+          Invoke-WebRequest -Uri $tpUrl -OutFile $tpZip -UseBasicParsing
+          Expand-Archive -Path $tpZip -DestinationPath $tpDir -Force
+
+          $tinpackExe = (Get-ChildItem -Path $tpDir -Recurse -Filter "tinpack.exe" | Select-Object -First 1).FullName
+          $stubExe = (Get-ChildItem -Path $tpDir -Recurse -Filter "tinpack-stub.exe" | Select-Object -First 1).FullName
+          if (-not $tinpackExe -or -not $stubExe) {
+            throw "tinpack.exe or tinpack-stub.exe missing inside $tpZip"
+          }
+
+          $rawToml = Get-Content -Path "packaging/tinpack/tinpack.toml" -Raw -Encoding utf8
+          $rawToml = [regex]::Replace($rawToml, '(?m)^version\s*=\s*"[^"]*"', "version = `"$appVer`"")
+          $rawToml = [regex]::Replace($rawToml, '(?m)^arp_icon\s*=\s*"[^"]*"', "arp_icon = `"$repoPosix/assets/icons/tinbox.ico`"")
+          $rawToml = [regex]::Replace($rawToml, '(?m)^logo\s*=\s*"[^"]*"', "logo = `"$repoPosix/crates/tinbox-ui/assets/icons/tinbox-64.png`"")
+          $rawToml = [regex]::Replace($rawToml, '(?m)^source\s*=\s*"[^"]*"', "source = `"$repoPosix/dist/tinbox-$tag-x86_64-pc-windows-msvc`"")
+          $ciManifest = Join-Path $PWD "dist/tinpack-ci.toml"
+          [System.IO.File]::WriteAllText($ciManifest, $rawToml, [System.Text.UTF8Encoding]::new($false))
+
+          $outName = "tinbox-$tag-x86_64-pc-windows-msvc-tinpack-setup.exe"
+          $outExe = Join-Path $PWD "dist/$outName"
+          & $tinpackExe build --manifest $ciManifest --stub $stubExe --out $outExe
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path $outExe)) {
+            throw "tinpack build failed (exit $LASTEXITCODE)"
+          }
+
+          $hash = (Get-FileHash -Path $outExe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sumsPath = Join-Path $PWD "dist/SHA256SUMS"
+          $line = "$hash  $outName`n"
+          [System.IO.File]::AppendAllText($sumsPath, $line, [System.Text.UTF8Encoding]::new($false))
+          Write-Host "Built TinPack installer: $outExe ($hash)"
+
       - name: Upload unsigned release bundle (SignPath handoff)
         uses: actions/upload-artifact@v4
         with:
@@ -162,6 +208,7 @@ jobs:
           path: |
             dist/tinbox-${{ steps.meta.outputs.tag }}-x86_64-pc-windows-msvc.zip
             dist/tinbox-${{ steps.meta.outputs.tag }}-x86_64-pc-windows-msvc-setup.exe
+            dist/tinbox-${{ steps.meta.outputs.tag }}-x86_64-pc-windows-msvc-tinpack-setup.exe
             dist/SHA256SUMS
           if-no-files-found: error
 
@@ -175,10 +222,11 @@ jobs:
           files: |
             dist/tinbox-${{ steps.meta.outputs.tag }}-x86_64-pc-windows-msvc.zip
             dist/tinbox-${{ steps.meta.outputs.tag }}-x86_64-pc-windows-msvc-setup.exe
+            dist/tinbox-${{ steps.meta.outputs.tag }}-x86_64-pc-windows-msvc-tinpack-setup.exe
             dist/SHA256SUMS
 
   build-windows-arm64:
-    name: Build & package Windows ARM64 release (RTX Spark)
+    name: Build & package Windows ARM64 / RTX Spark preview
     needs: build-init
     runs-on: windows-11-arm
     continue-on-error: true

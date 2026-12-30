@@ -53,6 +53,40 @@ pub fn mknod_chr(path: &str, mode: u32, major: u64, minor: u64) -> Result<(), St
     Ok(())
 }
 
+pub fn mknod_blk(path: &str, mode: u32, major: u64, minor: u64) -> Result<(), String> {
+    let c_path = cstr(path)?;
+    let dev = sys::makedev(major, minor);
+    // SAFETY: c_path is valid NUL-terminated path; S_IFBLK creates a block device node.
+    let rc = unsafe { sys::mknod(c_path.as_ptr(), sys::S_IFBLK | mode, dev) };
+    if rc != 0 && last_errno() != EEXIST {
+        return Err(last_err(&format!("mknod blk {path}")));
+    }
+    Ok(())
+}
+
+pub fn block_device_size_bytes(path: &str) -> Result<u64, String> {
+    const BLKGETSIZE64: std::os::raw::c_ulong = 0x8008_1272;
+    let c_path = cstr(path)?;
+    // SAFETY: `c_path` is a valid NUL-terminated block device path.
+    let fd = unsafe { sys::open(c_path.as_ptr(), O_RDONLY | O_CLOEXEC) };
+    if fd < 0 {
+        return Err(last_err(&format!("open block device {path}")));
+    }
+    let mut size: u64 = 0;
+    // SAFETY: `BLKGETSIZE64` writes a u64 byte size into `size`.
+    let rc = unsafe { sys::ioctl(fd, BLKGETSIZE64, &mut size) };
+    let err = if rc != 0 {
+        Some(last_err(&format!("ioctl BLKGETSIZE64 {path}")))
+    } else {
+        None
+    };
+    close_fd(fd);
+    if let Some(e) = err {
+        return Err(e);
+    }
+    Ok(size)
+}
+
 pub fn symlink_force(target: &str, linkpath: &str) -> Result<(), String> {
     let c_target = cstr(target)?;
     let c_link = cstr(linkpath)?;
