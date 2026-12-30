@@ -106,8 +106,8 @@ impl Drop for WinAlloc {
     }
 }
 
-/// Returns an SDDL DACL granting `GENERIC_ALL` exclusively to the current user SID.
-pub fn current_user_sddl() -> Result<String, String> {
+/// Returns the current process user's string SID (e.g., `S-1-5-21-...`).
+pub fn current_user_sid() -> Result<String, String> {
     let mut tok_raw: Raw = ptr::null_mut();
     // SAFETY: `GetCurrentProcess` returns a pseudo-handle; `tok_raw` is writable.
     if unsafe { OpenProcessToken(GetCurrentProcess(), 0x0008, &mut tok_raw) } == 0
@@ -152,10 +152,43 @@ pub fn current_user_sddl() -> Result<String, String> {
         while *wide_sid.add(len) != 0 && len <= 256 {
             len += 1;
         }
-        let sid = String::from_utf16(std::slice::from_raw_parts(wide_sid, len))
-            .map_err(|e| format!("Invalid UTF-16 SID: {e}"))?;
-        Ok(format!("D:(A;;GA;;;{sid})"))
+        String::from_utf16(std::slice::from_raw_parts(wide_sid, len))
+            .map_err(|e| format!("Invalid UTF-16 SID: {e}"))
     }
+}
+
+/// Validates a Windows string SID (`S-1-...`) against SDDL injection characters.
+pub fn validate_windows_sid(user_sid: &str) -> Result<&str, String> {
+    let trimmed = user_sid.trim();
+    if !trimmed.starts_with("S-1-")
+        || trimmed.len() > 128
+        || !trimmed
+            .bytes()
+            .all(|b| matches!(b, b'S' | b'-' | b'0'..=b'9'))
+        || trimmed.ends_with('-')
+    {
+        return Err(format!("Invalid Windows SID syntax: '{user_sid}'"));
+    }
+    let rest = &trimmed[4..];
+    if rest.is_empty()
+        || rest
+            .split('-')
+            .any(|p| p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()))
+    {
+        return Err(format!("Invalid Windows SID syntax: '{user_sid}'"));
+    }
+    Ok(trimmed)
+}
+
+/// Returns an SDDL DACL granting `GENERIC_ALL` exclusively to the current user SID.
+pub fn current_user_sddl() -> Result<String, String> {
+    Ok(format!("D:(A;;GA;;;{})", current_user_sid()?))
+}
+
+/// Returns an SDDL DACL granting `GENERIC_ALL` to `SYSTEM`, `Administrators`, and `user_sid`.
+pub fn broker_sddl_for_user(user_sid: &str) -> Result<String, String> {
+    let sid = validate_windows_sid(user_sid)?;
+    Ok(format!("D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;{sid})"))
 }
 
 /// Non-blocking probe checking whether a Windows Named Pipe currently exists.
@@ -418,6 +451,30 @@ mod tests {
     fn current_user_sddl_matches_user_sid_prefix() {
         let sddl = current_user_sddl().unwrap();
         assert!(sddl.starts_with("D:(A;;GA;;;S-1-") && sddl.ends_with(')'));
+    }
+
+    #[test]
+    fn broker_sddl_validates_sid_and_rejects_injection() {
+        let ok = broker_sddl_for_user("S-1-5-21-100-200-300-1001").unwrap();
+        assert_eq!(
+            ok,
+            "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;S-1-5-21-100-200-300-1001)"
+        );
+        for bad in [
+            "",
+            "S-1-",
+            "S-2-5-1",
+            "S-1-5-21-(A;;GA;;;WD)",
+            "S-1-5-21-",
+            "S-1-5-21--1",
+            "S-1-5-21-100;WD",
+            "S-1-S-5-1",
+        ] {
+            assert!(
+                broker_sddl_for_user(bad).is_err(),
+                "expected error for '{bad}'"
+            );
+        }
     }
 
     #[test]

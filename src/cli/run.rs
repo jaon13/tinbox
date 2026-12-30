@@ -257,6 +257,34 @@ pub(crate) fn cmd_run(args: &[String]) -> ExitCode {
     };
 
     let settings = tinbox::settings::load_settings(&engine_root);
+    if parsed.gpu {
+        return tinbox::gpu::run::run_gpu_container(
+            &engine_root,
+            &rec,
+            tinbox::gpu::run::GpuRunOptions {
+                image_ref: parsed.image_ref,
+                name: parsed.name,
+                hostname: parsed.hostname,
+                entrypoint: parsed.entrypoint,
+                guest_cmd: parsed.guest_cmd,
+                env: parsed.env,
+                workdir: parsed.workdir,
+                user: parsed.user,
+                volumes: parsed.volumes,
+                port_forwards: parsed.port_forwards,
+                cap_add: parsed.cap_add,
+                cap_drop: parsed.cap_drop,
+                cpus_vm: parsed.cpus,
+                memory_vm_mib: parsed.memory_mib,
+                detach: parsed.detach,
+                auto_remove: parsed.auto_remove,
+                tty: parsed.tty,
+                cols: parsed.cols,
+                rows: parsed.rows,
+                json_mode: parsed.json_mode,
+            },
+        );
+    }
     if !parsed.isolate
         && parsed.backend_override != Some(VmmBackend::Whpx)
         && parsed.kernel_override.is_none()

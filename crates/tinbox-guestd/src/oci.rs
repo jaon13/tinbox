@@ -77,7 +77,7 @@ impl ContainerManager {
         };
         let mut out: Vec<GuestContainerInfo> =
             guard.containers.values().map(|r| r.info.clone()).collect();
-        out.sort_by(|a, b| a.started_at_ms.cmp(&b.started_at_ms));
+        out.sort_by_key(|a| a.started_at_ms);
         out
     }
 
@@ -167,7 +167,10 @@ impl ContainerManager {
     ) -> Result<GuestContainerInfo, String> {
         let img_cfg = load_image_config(&mounts.merged_dir);
         let argv = merge_argv(&spec.entrypoint, &spec.cmd, &img_cfg);
-        let envp = merge_env(&img_cfg.env, &spec.env);
+        let mut envp = merge_env(&img_cfg.env, &spec.env);
+        if spec.gpu {
+            inject_gpu_env(&mut envp);
+        }
         let workdir = spec
             .workdir
             .as_deref()
@@ -217,6 +220,7 @@ impl ContainerManager {
         let br_gw: Ipv4Addr = GUEST_BRIDGE_IP
             .parse()
             .unwrap_or(Ipv4Addr::new(172, 20, 0, 1));
+        let has_bridge = sys::if_index(tinbox_proto::GUEST_BRIDGE_NAME).is_ok();
         let cgroup_procs = format!("{cgroup_dir}/cgroup.procs");
 
         // SAFETY: fork() creates the intermediate namespace holder; all CStrings are pre-built.
@@ -249,6 +253,8 @@ impl ContainerManager {
                 argv: c_argv,
                 envp: c_envp,
                 path_env,
+                dxg_rdev: mounts.dxg_rdev,
+                isolate_net: has_bridge,
             });
         }
 
@@ -271,8 +277,10 @@ impl ContainerManager {
         if let Err(e) = write_file_str(&cgroup_procs, &format!("{host_pid}\n")) {
             eprintln!("[guestd] cgroup attach {host_pid}: {e}");
         }
-        if let Err(e) = attach_container_veth(&veth_host, &veth_peer, host_pid as u32) {
-            eprintln!("[guestd] veth setup for {} failed: {e}", spec.id);
+        if has_bridge {
+            if let Err(e) = attach_container_veth(&veth_host, &veth_peer, host_pid as u32) {
+                eprintln!("[guestd] veth setup for {} failed: {e}", spec.id);
+            }
         }
         let _w = write_all_fd(net_wr, &[1u8]);
         close_fd(net_wr);
@@ -302,7 +310,11 @@ impl ContainerManager {
             id: spec.id.clone(),
             name: spec.name.clone(),
             image: spec.image.clone(),
-            ip: ip.to_string(),
+            ip: if has_bridge {
+                ip.to_string()
+            } else {
+                "127.0.0.1".to_owned()
+            },
             status: "running".to_string(),
             exit_code: None,
             pid: ns_pid.map(|p| p as u32),
@@ -462,4 +474,26 @@ fn find_record<'a>(
 ) -> Option<&'a ContainerRecord> {
     map.get(query)
         .or_else(|| map.values().find(|r| r.info.name == query))
+}
+
+fn inject_gpu_env(envp: &mut Vec<String>) {
+    const WSL_LIB: &str = "/usr/lib/wsl/lib";
+    if let Some(entry) = envp.iter_mut().find(|kv| kv.starts_with("LD_LIBRARY_PATH=")) {
+        if !entry.split(':').any(|p| p == WSL_LIB || p == format!("LD_LIBRARY_PATH={WSL_LIB}")) {
+            entry.push(':');
+            entry.push_str(WSL_LIB);
+        }
+    } else {
+        envp.push(format!("LD_LIBRARY_PATH={WSL_LIB}"));
+    }
+    if let Some(entry) = envp.iter_mut().find(|kv| kv.starts_with("PATH=")) {
+        if !entry.split(':').any(|p| p == WSL_LIB) {
+            entry.push(':');
+            entry.push_str(WSL_LIB);
+        }
+    } else {
+        envp.push(format!(
+            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:{WSL_LIB}"
+        ));
+    }
 }

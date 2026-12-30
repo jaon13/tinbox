@@ -4,7 +4,8 @@ use std::time::Instant;
 use serde::Serialize;
 
 use tinbox::container::ContainerStore;
-use tinbox::oci::ensure::ensure_image_erofs;
+use tinbox::oci::ensure::ensure_image_erofs_for_platform;
+use tinbox::oci::pull::parse_oci_platform_arch;
 use tinbox::oci::store::{normalize_image_query, ImageStore};
 
 use super::spec_parse::print_json;
@@ -39,34 +40,54 @@ struct PullJsonReport {
 
 pub(crate) fn cmd_pull(args: &[String]) -> ExitCode {
     let mut image_ref: Option<String> = None;
+    let mut platform_arch: Option<&'static str> = None;
     let mut json_mode = false;
     let mut rebuild = false;
-    for arg in args {
-        match arg.as_str() {
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
             "--json" => json_mode = true,
             "--rebuild" => rebuild = true,
+            "--platform" => {
+                let Some(val) = args.get(i + 1) else {
+                    eprintln!("Missing value for --platform (expected linux/amd64 or linux/arm64)");
+                    return ExitCode::FAILURE;
+                };
+                match parse_oci_platform_arch(val) {
+                    Ok(arch) => platform_arch = Some(arch),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                i += 1;
+            }
             a if !a.starts_with("--") && image_ref.is_none() => image_ref = Some(a.to_owned()),
             other => {
                 eprintln!("Unknown pull argument: {other}");
                 return ExitCode::FAILURE;
             }
         }
+        i += 1;
     }
     let Some(image_ref) = image_ref else {
-        eprintln!("Usage: tinbox pull <image> [--rebuild] [--json]");
+        eprintln!(
+            "Usage: tinbox pull <image> [--platform linux/amd64|linux/arm64] [--rebuild] [--json]"
+        );
         return ExitCode::FAILURE;
     };
 
     let engine_root = ImageStore::default_engine_root();
 
     let t_total = Instant::now();
-    let outcome = match ensure_image_erofs(&engine_root, &image_ref, rebuild) {
-        Ok(o) => o,
-        Err(err) => {
-            eprintln!("Error pulling '{image_ref}': {err}");
-            return ExitCode::FAILURE;
-        }
-    };
+    let outcome =
+        match ensure_image_erofs_for_platform(&engine_root, &image_ref, rebuild, platform_arch) {
+            Ok(o) => o,
+            Err(err) => {
+                eprintln!("Error pulling '{image_ref}': {err}");
+                return ExitCode::FAILURE;
+            }
+        };
     let total_ms = t_total.elapsed().as_secs_f64() * 1000.0;
     let rec = outcome.record;
     let used_fallback = outcome

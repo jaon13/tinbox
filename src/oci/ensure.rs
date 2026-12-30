@@ -7,7 +7,7 @@ use std::time::Instant;
 use sha2::{Digest, Sha256};
 
 use crate::oci::erofs_writer::{encode_cmd_txt, ErofsBuilder};
-use crate::oci::pull::{pull_oci_image, PulledImage};
+use crate::oci::pull::{default_oci_arch, pull_oci_image_for_arch, PulledImage};
 use crate::oci::store::{ImageStore, LocalImageRecord};
 
 /// Result returned by [`ensure_image_erofs`].
@@ -73,8 +73,21 @@ pub fn ensure_image_erofs(
     reference: &str,
     force_rebuild: bool,
 ) -> Result<EnsureImageOutcome, String> {
+    ensure_image_erofs_for_platform(engine_root, reference, force_rebuild, None)
+}
+
+/// Ensures `reference` is available as a local EROFS image for an explicit target arch
+/// (`"amd64"` or `"arm64"`), defaulting to the compiled host architecture.
+pub fn ensure_image_erofs_for_platform(
+    engine_root: &Path,
+    reference: &str,
+    force_rebuild: bool,
+    target_arch: Option<&str>,
+) -> Result<EnsureImageOutcome, String> {
+    let default_arch = default_oci_arch();
+    let arch = target_arch.unwrap_or(default_arch);
     let store = ImageStore::new(engine_root.join(".cache"));
-    if !force_rebuild {
+    if !force_rebuild && target_arch.is_none() {
         if let Some(existing) = store.find_image(reference)? {
             if Path::new(&existing.erofs_path).is_file() {
                 return Ok(EnsureImageOutcome {
@@ -90,15 +103,22 @@ pub fn ensure_image_erofs(
     }
 
     let t_pull = Instant::now();
-    let pulled = pull_oci_image(reference, &store)?;
+    let pulled = pull_oci_image_for_arch(reference, &store, arch)?;
     let pull_ms = t_pull.elapsed().as_secs_f64() * 1000.0;
 
     let (init_bytes_opt, current_init_sha256) = read_init_artifact(engine_root)?;
     let init_injected = init_bytes_opt.is_some();
-    let erofs_path = store.erofs_path_for_ref(&pulled.image_ref.original);
+    let is_non_host = arch != default_arch;
+    let record_key = if is_non_host {
+        format!("{}@{arch}", pulled.image_ref.original)
+    } else {
+        pulled.image_ref.original.clone()
+    };
+    let erofs_path =
+        store.erofs_path_for_ref_and_arch(&pulled.image_ref.original, arch, default_arch);
 
     if !force_rebuild {
-        if let Some(existing) = store.find_image(&pulled.image_ref.original)? {
+        if let Some(existing) = store.find_image(&record_key)? {
             if existing.manifest_digest == pulled.manifest_digest
                 && existing.config_digest == pulled.config_digest
                 && existing.init_injected == init_injected
@@ -156,7 +176,7 @@ pub fn ensure_image_erofs(
     let erofs_build_ms = t_build.elapsed().as_secs_f64() * 1000.0;
 
     let record = LocalImageRecord {
-        reference: pulled.image_ref.original.clone(),
+        reference: record_key,
         resolved_registry: pulled.image_ref.registry.clone(),
         resolved_repository: pulled.image_ref.repository.clone(),
         tag_or_digest: pulled.image_ref.reference.clone(),

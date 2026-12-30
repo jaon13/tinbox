@@ -48,6 +48,7 @@ pub const KNOWN_OPENVMM_KERNEL_V1_SHA256: &str =
 pub(super) const ELF_MAGIC: [u8; 4] = [0x7F, b'E', b'L', b'F'];
 pub(super) const ELF_CLASS_64: u8 = 2;
 pub(super) const ELF_MACHINE_X86_64: u16 = 62;
+pub(super) const ELF_MACHINE_AARCH64: u16 = 183;
 
 /// Persisted external kernel configuration under `.cache/kernel.json`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]

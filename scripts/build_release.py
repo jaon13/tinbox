@@ -118,17 +118,27 @@ def build_package(
     skip_build: bool,
     make_installer: bool,
     iscc_override: str,
+    target_triple: str,
+    target_dir_override: str,
 ) -> None:
     if not skip_build:
-        subprocess.run(
-            ["cargo", "build", "--release", "--workspace"],
-            cwd=repo_root,
-            check=True,
-        )
+        cmd = ["cargo", "build", "--release", "--workspace"]
+        if target_triple != "x86_64-pc-windows-msvc":
+            cmd.extend(["--target", target_triple])
+        subprocess.run(cmd, cwd=repo_root, check=True)
 
+    bin_dir = (
+        Path(target_dir_override).resolve()
+        if target_dir_override
+        else (
+            repo_root / "target" / "release"
+            if target_triple == "x86_64-pc-windows-msvc"
+            else repo_root / "target" / target_triple / "release"
+        )
+    )
     files_to_copy: list[tuple[Path, str]] = [
-        (repo_root / "target" / "release" / "tinbox.exe", "tinbox.exe"),
-        (repo_root / "target" / "release" / "tinbox-ui.exe", "tinbox-ui.exe"),
+        (bin_dir / "tinbox.exe", "tinbox.exe"),
+        (bin_dir / "tinbox-ui.exe", "tinbox-ui.exe"),
         (repo_root / "artifacts" / "whpx-ctr-init", "artifacts/whpx-ctr-init"),
         (repo_root / "artifacts" / "tinbox-guestd", "artifacts/tinbox-guestd"),
         (repo_root / "skills" / "tinbox" / "SKILL.md", "skills/tinbox/SKILL.md"),
@@ -143,7 +153,7 @@ def build_package(
         raise FileNotFoundError(f"Required release input(s) missing:\n  - {lines}")
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    package_name = f"tinbox-{version}-x86_64-pc-windows-msvc"
+    package_name = f"tinbox-{version}-{target_triple}"
     stage_dir = out_dir / package_name
     zip_path = out_dir / f"{package_name}.zip"
 
@@ -173,13 +183,15 @@ def build_package(
 
     checksums.extend(
         [
-            (sha256_file(repo_root / "target" / "release" / "tinbox.exe"), "tinbox.exe"),
-            (sha256_file(repo_root / "target" / "release" / "tinbox-ui.exe"), "tinbox-ui.exe"),
+            (sha256_file(bin_dir / "tinbox.exe"), "tinbox.exe"),
+            (sha256_file(bin_dir / "tinbox-ui.exe"), "tinbox-ui.exe"),
             (sha256_file(repo_root / "artifacts" / "whpx-ctr-init"), "artifacts/whpx-ctr-init"),
             (sha256_file(repo_root / "artifacts" / "tinbox-guestd"), "artifacts/tinbox-guestd"),
         ]
     )
-    sums_path = out_dir / "SHA256SUMS"
+    sums_path = out_dir / (
+        "SHA256SUMS" if target_triple == "x86_64-pc-windows-msvc" else f"SHA256SUMS-{target_triple}"
+    )
     sums_content = "\n".join(f"{digest}  {name}" for digest, name in checksums) + "\n"
     sums_path.write_bytes(sums_content.encode("utf-8"))
 
@@ -199,11 +211,30 @@ def main() -> int:
     parser.add_argument("--installer", action="store_true", help="Also build Inno Setup 6 setup.exe installer")
     parser.add_argument("--iscc", default="", help="Optional explicit path to ISCC.exe")
     parser.add_argument("--out-dir", default="", help="Output directory (defaults to <repo>/dist)")
+    parser.add_argument(
+        "--target-triple",
+        default="x86_64-pc-windows-msvc",
+        help="Windows Rust target triple (e.g. x86_64-pc-windows-msvc or aarch64-pc-windows-msvc)",
+    )
+    parser.add_argument(
+        "--target-dir",
+        default="",
+        help="Optional explicit directory containing compiled tinbox.exe / tinbox-ui.exe",
+    )
     args = parser.parse_args()
 
     repo_root = Path(__file__).resolve().parent.parent
     out_dir = Path(args.out_dir).resolve() if args.out_dir else repo_root / "dist"
-    build_package(repo_root, args.version, out_dir, args.skip_build, args.installer, args.iscc)
+    build_package(
+        repo_root,
+        args.version,
+        out_dir,
+        args.skip_build,
+        args.installer,
+        args.iscc,
+        args.target_triple,
+        args.target_dir,
+    )
     return 0
 
 

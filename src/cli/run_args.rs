@@ -18,6 +18,7 @@ pub(super) struct ParsedRunArgs {
     pub(super) backend: VmmBackend,
     pub(super) backend_override: Option<VmmBackend>,
     pub(super) isolate: bool,
+    pub(super) gpu: bool,
     pub(super) cpus: u32,
     pub(super) cpus_explicit: bool,
     pub(super) memory_mib: u64,
@@ -64,6 +65,20 @@ fn parse_run_flag_with_value(
             };
             parsed.pull_policy = PullPolicy::parse(v)?;
         }
+        "--gpus" => {
+            let Some(v) = val else {
+                return Err("Missing value for --gpus (expected: all | none)".to_owned());
+            };
+            match v.as_str() {
+                "all" => parsed.gpu = true,
+                "none" => parsed.gpu = false,
+                other => {
+                    return Err(format!(
+                        "Invalid value for --gpus: '{other}' (expected: all | none)"
+                    ));
+                }
+            }
+        }
         "--backend" => {
             let Some(v) = val.and_then(|s| VmmBackend::parse(s)) else {
                 return Err(
@@ -86,10 +101,11 @@ fn parse_run_flag_with_value(
         "--memory" => {
             let Some(v) = val
                 .and_then(|s| s.parse::<u64>().ok())
-                .filter(|&m| (64..=65_536).contains(&m))
+                .filter(|&m| (64..=262_144).contains(&m))
             else {
                 return Err(
-                    "Invalid or missing value for --memory (expected MiB in 64..=65536)".to_owned(),
+                    "Invalid or missing value for --memory (expected MiB in 64..=262144)"
+                        .to_owned(),
                 );
             };
             parsed.memory_mib = v;
@@ -254,6 +270,7 @@ pub(super) fn parse_run_args(args: &[String]) -> Result<ParsedRunArgs, String> {
         backend: VmmBackend::Whpx,
         backend_override: None,
         isolate: false,
+        gpu: false,
         cpus: 1,
         cpus_explicit: false,
         memory_mib: DEFAULT_MEMORY_MIB,
@@ -297,6 +314,7 @@ pub(super) fn parse_run_args(args: &[String]) -> Result<ParsedRunArgs, String> {
             "--net" => parsed.enable_net = true,
             "--rm" => parsed.auto_remove = true,
             "--isolate" => parsed.isolate = true,
+            "--gpu" => parsed.gpu = true,
             "-i" | "--interactive" => parsed.interactive = true,
             "-t" | "--tty" => parsed.tty = true,
             "-it" | "-ti" => {
@@ -629,5 +647,38 @@ mod tests {
             .map(str::to_owned)
             .collect();
         assert!(parse_run_args(&missing_val).is_err());
+    }
+
+    #[test]
+    fn parses_gpu_and_gpus_flags() {
+        let base: Vec<String> = vec!["alpine:latest"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert!(!parse_run_args(&base).unwrap().gpu);
+
+        let gpu_flag: Vec<String> = vec!["--gpu", "alpine:latest"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert!(parse_run_args(&gpu_flag).unwrap().gpu);
+
+        let gpus_all: Vec<String> = vec!["--gpus", "all", "alpine:latest"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert!(parse_run_args(&gpus_all).unwrap().gpu);
+
+        let gpus_none: Vec<String> = vec!["--gpu", "--gpus", "none", "alpine:latest"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert!(!parse_run_args(&gpus_none).unwrap().gpu);
+
+        let gpus_bad: Vec<String> = vec!["--gpus", "device=0", "alpine:latest"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        assert!(parse_run_args(&gpus_bad).is_err());
     }
 }

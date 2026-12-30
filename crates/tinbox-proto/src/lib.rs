@@ -91,6 +91,8 @@ pub struct ContainerSpec {
     pub rows: u16,
     #[serde(default)]
     pub detached: bool,
+    #[serde(default)]
+    pub gpu: bool,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -261,6 +263,7 @@ mod tests {
             cols: 80,
             rows: 24,
             detached: true,
+            gpu: false,
         }
     }
 
@@ -365,5 +368,18 @@ mod tests {
         let info_json = r#"{"id":"c1","name":"n1","ip":"172.20.0.10","status":"running","exit_code":null,"pid":1,"ports":[],"dns_aliases":[],"started_at_ms":0,"finished_at_ms":null}"#;
         let info: GuestContainerInfo = serde_json::from_str(info_json).unwrap();
         assert_eq!(info.image, "");
+    }
+
+    #[test]
+    fn gpu_field_defaults_false_and_round_trips() {
+        let omitted_json = r#"{"id":"c1","name":"n1","erofs_rel_path":"images/a.erofs"}"#;
+        let omitted: ContainerSpec = serde_json::from_str(omitted_json).unwrap();
+        assert!(!omitted.gpu);
+
+        let mut with_gpu = omitted;
+        with_gpu.gpu = true;
+        let encoded = serde_json::to_string(&with_gpu).unwrap();
+        let decoded: ContainerSpec = serde_json::from_str(&encoded).unwrap();
+        assert!(decoded.gpu);
     }
 }

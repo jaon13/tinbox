@@ -192,11 +192,15 @@ pub struct ChildLaunchCfg<'a> {
     pub argv: Vec<CString>,
     pub envp: Vec<CString>,
     pub path_env: String,
+    pub dxg_rdev: Option<(u64, u64)>,
+    pub isolate_net: bool,
 }
 
 pub fn run_intermediate_child(cfg: ChildLaunchCfg<'_>) -> ! {
-    let ns_flags =
-        CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWCGROUP;
+    let mut ns_flags = CLONE_NEWPID | CLONE_NEWNS | CLONE_NEWUTS | CLONE_NEWIPC | CLONE_NEWCGROUP;
+    if cfg.isolate_net {
+        ns_flags |= CLONE_NEWNET;
+    }
     // SAFETY: Running in freshly forked single-threaded child process.
     if unsafe { sys::unshare(ns_flags) } != 0 {
         eprintln!("[guestd] unshare failed: {}", last_err("unshare"));
@@ -214,20 +218,22 @@ pub fn run_intermediate_child(cfg: ChildLaunchCfg<'_>) -> ! {
     }
     close_fd(cfg.net_rd);
 
-    if let Err(e) = netlink::set_link_up("lo") {
-        eprintln!("[guestd] ctr lo up: {e}");
-    }
-    if let Err(e) = netlink::rename_link(cfg.peer_name, "eth0") {
-        eprintln!("[guestd] ctr rename {} -> eth0: {e}", cfg.peer_name);
-    }
-    if let Err(e) = netlink::set_ipv4_addr("eth0", cfg.ip, 16) {
-        eprintln!("[guestd] ctr eth0 ip: {e}");
-    }
-    if let Err(e) = netlink::set_link_up("eth0") {
-        eprintln!("[guestd] ctr eth0 up: {e}");
-    }
-    if let Err(e) = netlink::add_default_route("eth0", cfg.gw) {
-        eprintln!("[guestd] ctr default gw: {e}");
+    if cfg.isolate_net {
+        if let Err(e) = netlink::set_link_up("lo") {
+            eprintln!("[guestd] ctr lo up: {e}");
+        }
+        if let Err(e) = netlink::rename_link(cfg.peer_name, "eth0") {
+            eprintln!("[guestd] ctr rename {} -> eth0: {e}", cfg.peer_name);
+        }
+        if let Err(e) = netlink::set_ipv4_addr("eth0", cfg.ip, 16) {
+            eprintln!("[guestd] ctr eth0 ip: {e}");
+        }
+        if let Err(e) = netlink::set_link_up("eth0") {
+            eprintln!("[guestd] ctr eth0 up: {e}");
+        }
+        if let Err(e) = netlink::add_default_route("eth0", cfg.gw) {
+            eprintln!("[guestd] ctr default gw: {e}");
+        }
     }
 
     // SAFETY: Second fork enters the new CLONE_NEWPID namespace as PID 1.
@@ -253,7 +259,7 @@ pub fn run_intermediate_child(cfg: ChildLaunchCfg<'_>) -> ! {
         let _s = sys::setsid();
         let _d1 = sys::dup2(cfg.log_fd, 1);
         let _d2 = sys::dup2(cfg.log_fd, 2);
-        let devnull = sys::open(b"/dev/null\0".as_ptr() as *const c_char, 0);
+        let devnull = sys::open(c"/dev/null".as_ptr(), 0);
         if devnull >= 0 {
             let _d0 = sys::dup2(devnull, 0);
             if devnull > 2 {
@@ -263,7 +269,7 @@ pub fn run_intermediate_child(cfg: ChildLaunchCfg<'_>) -> ! {
     }
     close_fd(cfg.log_fd);
 
-    if let Err(e) = enter_container_rootfs(cfg.merged_dir) {
+    if let Err(e) = enter_container_rootfs(cfg.merged_dir, cfg.dxg_rdev) {
         eprintln!("[guestd] pivot_root failed: {e}");
         // SAFETY: Immediate exit on rootfs setup error.
         unsafe { sys::_exit(126) };
@@ -274,7 +280,7 @@ pub fn run_intermediate_child(cfg: ChildLaunchCfg<'_>) -> ! {
     // SAFETY: cfg.workdir is a valid NUL-terminated path pointer.
     if unsafe { sys::chdir(cfg.workdir) } != 0 {
         // SAFETY: Fallback to / when configured workdir does not exist.
-        let _c = unsafe { sys::chdir(b"/\0".as_ptr() as *const c_char) };
+        let _c = unsafe { sys::chdir(c"/".as_ptr()) };
     }
     if let Err(e) = apply_rlimits(&cfg.rlimits) {
         eprintln!("[guestd] ctr rlimits: {e}");

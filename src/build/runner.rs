@@ -42,7 +42,7 @@ pub(super) fn build_oci_config_json(
         }
     }
     let doc = serde_json::json!({
-        "architecture": "amd64",
+        "architecture": crate::oci::pull::default_oci_arch(),
         "os": "linux",
         "config": {
             "User": user,

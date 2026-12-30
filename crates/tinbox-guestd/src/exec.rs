@@ -11,7 +11,7 @@ use crate::sys_fs::{
 };
 use std::ffi::CString;
 use std::io;
-use std::os::raw::{c_char, c_int, c_void};
+use std::os::raw::{c_int, c_void};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::thread;
@@ -373,7 +373,7 @@ fn handle_exec_client(client_fd: c_int, mgr: ContainerManager) {
             // SAFETY: wd is valid NUL-terminated path pointer.
             if unsafe { sys::chdir(wd.as_ptr()) } != 0 {
                 // SAFETY: Fallback to / if workdir missing.
-                let _c = unsafe { sys::chdir(b"/\0".as_ptr() as *const c_char) };
+                let _c = unsafe { sys::chdir(c"/".as_ptr()) };
             }
         }
         let identity = resolve_user("", spec.user.as_deref());

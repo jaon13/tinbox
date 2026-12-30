@@ -26,8 +26,9 @@ fn print_usage() {
         "  tinbox kernel fetch [--manifest <url>] [--profile whpx|openvmm] [--pubkey <hex|path>] [--base-url <url>] [--url <url>] [--sha256 <hex>] [--out <path>] [--allow-unsigned] [--json]"
     );
     println!(
-        "  tinbox run <image> [--pull missing|always|never] [-i] [-t] [-it] [-d] [--rm] [--restart <policy>] [--name <name>] [-e KEY=VAL] [-w <dir>] [-u <user[:group]>] [--backend whpx|openvmm] [--cpus <N>] [--memory <MiB>] [-v <vol|host_dir>:<guest_dir>] [-p <host_port>:<guest_port>] [--net] [--json] [--timeout-ms <ms>] [-- <cmd...>]"
+        "  tinbox run <image> [--pull missing|always|never] [--gpu | --gpus all|none] [-i] [-t] [-it] [-d] [--rm] [--restart <policy>] [--name <name>] [-e KEY=VAL] [-w <dir>] [-u <user[:group]>] [--backend whpx|openvmm] [--cpus <N>] [--memory <MiB>] [-v <vol|host_dir>:<guest_dir>] [-p <host_port>:<guest_port>] [--net] [--json] [--timeout-ms <ms>] [-- <cmd...>]"
     );
+    println!("  tinbox gpu <status|probe|install-service|uninstall-service> [--json]");
     println!("  tinbox volume create <name> [--size <MiB>] [--chown <uid[:gid]>] [--json]");
     println!("  tinbox volume ls [--json]");
     println!("  tinbox volume rm [-f] [--json] <name>");
@@ -70,6 +71,7 @@ fn main() -> ExitCode {
         "rmi" => cli::cmd_rmi(rest),
         "build" => cli::cmd_build(rest),
         "kernel" => cli::cmd_kernel(rest),
+        "gpu" => cli::cmd_gpu(rest),
         "run" => cli::cmd_run(rest),
         "exec" => cli::cmd_exec(rest),
         "ps" => cli::cmd_ps(rest),
@@ -85,6 +87,9 @@ fn main() -> ExitCode {
         "volume" => cli::cmd_volume(rest),
         "__supervise" => cli::cmd_supervise(rest),
         "__vm-daemon" => tinbox::shared_vm::cli::cmd_vm_daemon(&ImageStore::default_engine_root()),
+        "__gpu-service" => cli::cmd_gpu_service(rest),
+        "__gpu-service-install" => cli::cmd_gpu_service_install(rest),
+        "__gpu-service-uninstall" => cli::cmd_gpu_service_uninstall(),
         "vm" => tinbox::shared_vm::cli::cmd_vm(&ImageStore::default_engine_root(), rest),
         "snapshot" => cli::cmd_snapshot(rest),
         "tui" => cli::cmd_tui(rest),

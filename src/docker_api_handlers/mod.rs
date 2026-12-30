@@ -39,7 +39,7 @@ fn dispatch(root: &Path, req: &HttpRequest) -> ApiRes {
         ("GET" | "HEAD", ["_ping"]) => Ok(Resp::text(200, "OK", "text/plain; charset=utf-8", "OK")),
         ("GET", ["version"]) => Ok(ok_json(&json!({
             "Version": "0.3.0", "ApiVersion": "1.45", "MinAPIVersion": "1.41", "Os": "linux",
-            "Arch": "amd64", "Platform": { "Name": "Tinbox MicroVM Engine" },
+            "Arch": crate::oci::pull::default_oci_arch(), "Platform": { "Name": "Tinbox MicroVM Engine" },
             "Components": [{ "Name": "Engine", "Version": "0.3.0" }]
         }))),
         ("GET", ["info"]) => handle_info(root),
@@ -126,9 +126,14 @@ fn handle_info(root: &Path) -> ApiRes {
     let total = ctrs.len() + pending.len() + shared.len();
     let run = ctrs.iter().filter(|c| c.status == "running").count()
         + shared.iter().filter(|c| c.status == "running").count();
+    let host_arch = if cfg!(target_arch = "aarch64") {
+        "aarch64"
+    } else {
+        "x86_64"
+    };
     Ok(ok_json(&json!({
         "ID": "tinbox", "Name": "tinbox", "OperatingSystem": "Tinbox (Shared OpenVMM/WHPX)",
-        "OSType": "linux", "Architecture": "x86_64", "Containers": total,
+        "OSType": "linux", "Architecture": host_arch, "Containers": total,
         "ContainersRunning": run, "ContainersStopped": total.saturating_sub(run),
         "ContainersPaused": 0, "Images": imgs.len(), "ServerVersion": "0.3.0"
     })))

@@ -310,3 +310,53 @@ pub fn cstr_to_string(ptr: *const c_char) -> String {
     // SAFETY: Caller passes a valid NUL-terminated C string.
     unsafe { CStr::from_ptr(ptr).to_string_lossy().into_owned() }
 }
+
+pub fn stat_rdev(path: &str) -> Option<(u64, u64)> {
+    let c_path = cstr(path).ok()?;
+    let mut st = Stat::zeroed();
+    // SAFETY: `c_path` is NUL-terminated and `st` matches Linux target-arch struct stat.
+    if unsafe { stat(c_path.as_ptr(), &mut st) } != 0 {
+        return None;
+    }
+    let rdev = st.st_rdev;
+    let major = ((rdev >> 8) & 0xfff) | ((rdev >> 32) & !0xfff);
+    let minor = (rdev & 0xff) | ((rdev >> 12) & !0xff);
+    Some((major, minor))
+}
+
+pub fn chroot_path(path: &str) -> Result<(), String> {
+    let c_path = cstr(path)?;
+    // SAFETY: `c_path` is a valid NUL-terminated directory path.
+    if unsafe { chroot(c_path.as_ptr()) } != 0 {
+        return Err(last_err(&format!("chroot {path}")));
+    }
+    Ok(())
+}
+
+pub fn chdir_path(path: &str) -> Result<(), String> {
+    let c_path = cstr(path)?;
+    // SAFETY: `c_path` is a valid NUL-terminated directory path.
+    if unsafe { chdir(c_path.as_ptr()) } != 0 {
+        return Err(last_err(&format!("chdir {path}")));
+    }
+    Ok(())
+}
+
+pub fn hard_link(old_path: &str, new_path: &str) -> Result<(), String> {
+    let c_old = cstr(old_path)?;
+    let c_new = cstr(new_path)?;
+    // SAFETY: `c_old` and `c_new` are valid NUL-terminated paths.
+    if unsafe { link(c_old.as_ptr(), c_new.as_ptr()) } != 0 {
+        return Err(last_err(&format!("link {old_path} -> {new_path}")));
+    }
+    Ok(())
+}
+
+pub fn lchown_path(path: &str, uid: u32, gid: u32) -> Result<(), String> {
+    let c_path = cstr(path)?;
+    // SAFETY: `c_path` is a valid NUL-terminated path.
+    if unsafe { lchown(c_path.as_ptr(), uid, gid) } != 0 {
+        return Err(last_err(&format!("lchown {path}")));
+    }
+    Ok(())
+}

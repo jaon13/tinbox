@@ -95,6 +95,41 @@ impl ImageStore {
         self.images_dir().join(format!("{sanitized}.erofs"))
     }
 
+    /// Computes a platform-scoped `.erofs` filename, preserving the unsuffixed name for `default_arch`.
+    #[must_use]
+    pub fn erofs_path_for_ref_and_arch(
+        &self,
+        reference: &str,
+        arch: &str,
+        default_arch: &str,
+    ) -> PathBuf {
+        if arch == default_arch {
+            return self.erofs_path_for_ref(reference);
+        }
+        let sanitized: String = reference
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let sanitized_arch: String = arch
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '-' || c == '.' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        self.images_dir()
+            .join(format!("{sanitized}__{sanitized_arch}.erofs"))
+    }
+
     fn index_path(&self) -> PathBuf {
         self.images_dir().join("index.json")
     }
@@ -327,5 +362,17 @@ mod tests {
         );
 
         fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn erofs_path_separates_non_host_architecture() {
+        let store = ImageStore::new(PathBuf::from("cache_root"));
+        let host = store.erofs_path_for_ref_and_arch("alpine:latest", "amd64", "amd64");
+        let foreign = store.erofs_path_for_ref_and_arch("alpine:latest", "arm64", "amd64");
+        assert!(host.to_string_lossy().ends_with("alpine_latest.erofs"));
+        assert!(foreign
+            .to_string_lossy()
+            .ends_with("alpine_latest__arm64.erofs"));
+        assert_ne!(host, foreign);
     }
 }

@@ -43,9 +43,11 @@ pub(super) struct TimeVal {
 
 #[link(name = "ws2_32")]
 extern "system" {
+    #[allow(clashing_extern_declarations)]
     fn WSAStartup(w_version_requested: u16, lp_wsa_data: *mut WsaDataBuf) -> i32;
     fn WSAGetLastError() -> i32;
     pub(super) fn socket(af: i32, sock_type: i32, protocol: i32) -> usize;
+    #[allow(clashing_extern_declarations)]
     pub(super) fn connect(s: usize, name: *const SockAddrUn, namelen: i32) -> i32;
     pub(super) fn bind(s: usize, name: *const SockAddrUn, namelen: i32) -> i32;
     pub(super) fn listen(s: usize, backlog: i32) -> i32;

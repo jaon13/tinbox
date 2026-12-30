@@ -8,7 +8,10 @@ pub use auth_http::parse_www_authenticate;
 pub(crate) use auth_http::{
     authed_get_with_cred, build_http_agent, build_http_agent_with_timeouts, AuthGetError,
 };
-pub use download::{pull_oci_image, sha256_hex_file};
+pub use download::{
+    default_oci_arch, parse_oci_platform_arch, pull_oci_image, pull_oci_image_for_arch,
+    sha256_hex_file,
+};
 
 use std::path::PathBuf;
 

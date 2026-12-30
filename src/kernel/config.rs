@@ -9,7 +9,7 @@ use crate::vmm::VmmBackend;
 
 use super::{
     BackendKernelStatus, KernelConfig, KernelInspection, KernelStatusReport, ResolvedKernel,
-    ELF_CLASS_64, ELF_MACHINE_X86_64, ELF_MAGIC, KERNEL_LICENSE_NOTICE,
+    ELF_CLASS_64, ELF_MACHINE_AARCH64, ELF_MACHINE_X86_64, ELF_MAGIC, KERNEL_LICENSE_NOTICE,
     KNOWN_OPENVMM_KERNEL_SHA256, KNOWN_OPENVMM_KERNEL_V1_SHA256, KNOWN_WHPX_KERNEL_SHA256,
     KNOWN_WHPX_KERNEL_V1_SHA256,
 };
@@ -71,10 +71,12 @@ pub fn inspect_kernel_file(
 
     let is_elf64 = hdr[0..4] == ELF_MAGIC && hdr[4] == ELF_CLASS_64;
     let e_machine = u16::from_le_bytes([hdr[18], hdr[19]]);
-    let elf64_x86_64 = is_elf64 && e_machine == ELF_MACHINE_X86_64;
+    let elf64_x86_64 = is_elf64
+        && (e_machine == ELF_MACHINE_X86_64
+            || (cfg!(target_arch = "aarch64") && e_machine == ELF_MACHINE_AARCH64));
     if !elf64_x86_64 {
         return Err(format!(
-            "Kernel '{}' is not a valid ELF64 x86_64 binary (magic={:02x?}, class={}, e_machine={})",
+            "Kernel '{}' is not a valid host ELF64 binary (magic={:02x?}, class={}, e_machine={})",
             path.display(),
             &hdr[0..4],
             hdr[4],

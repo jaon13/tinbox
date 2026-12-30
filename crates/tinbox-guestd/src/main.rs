@@ -1,4 +1,5 @@
 mod dns;
+mod erofs_extract;
 mod exec;
 mod init;
 mod nat;

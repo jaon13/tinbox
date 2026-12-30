@@ -90,6 +90,9 @@ pub const TIOCSPTLCK: c_ulong = 0x4004_5431;
 pub const S_IFCHR: u32 = 0o020000;
 pub const S_IFBLK: u32 = 0o060000;
 pub const S_IFDIR: u32 = 0o040000;
+pub const S_IFREG: u32 = 0o100000;
+pub const S_IFLNK: u32 = 0o120000;
+pub const S_IFMT: u32 = 0o170000;
 
 pub const SIGHUP: c_int = 1;
 pub const SIGINT: c_int = 2;
@@ -111,14 +114,28 @@ pub const ECHILD: c_int = 10;
 pub const EAGAIN: c_int = 11;
 pub const EEXIST: c_int = 17;
 pub const EBUSY: c_int = 16;
+pub const EINVAL: c_int = 22;
 pub const ENOENT: c_int = 2;
 pub const EROFS: c_int = 30;
 pub const EPIPE: c_int = 32;
 
+#[cfg(target_arch = "x86_64")]
 pub const SYS_PIVOT_ROOT: c_long = 155;
+#[cfg(target_arch = "x86_64")]
 pub const SYS_CAPSET: c_long = 126;
+#[cfg(target_arch = "x86_64")]
 pub const SYS_REBOOT: c_long = 169;
+#[cfg(target_arch = "x86_64")]
 pub const SYS_SETNS: c_long = 308;
+
+#[cfg(target_arch = "aarch64")]
+pub const SYS_PIVOT_ROOT: c_long = 41;
+#[cfg(target_arch = "aarch64")]
+pub const SYS_CAPSET: c_long = 91;
+#[cfg(target_arch = "aarch64")]
+pub const SYS_REBOOT: c_long = 142;
+#[cfg(target_arch = "aarch64")]
+pub const SYS_SETNS: c_long = 268;
 
 pub const LINUX_REBOOT_MAGIC1: c_uint = 0xfee1_dead;
 pub const LINUX_REBOOT_MAGIC2: c_uint = 0x2812_1969;
@@ -221,6 +238,7 @@ pub struct TimeSpec {
     pub tv_nsec: i64,
 }
 
+#[cfg(target_arch = "x86_64")]
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Stat {
@@ -242,6 +260,83 @@ pub struct Stat {
     pub st_ctime: i64,
     pub st_ctime_nsec: i64,
     pub __unused: [i64; 3],
+}
+
+#[cfg(target_arch = "aarch64")]
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Stat {
+    pub st_dev: u64,
+    pub st_ino: u64,
+    pub st_mode: u32,
+    pub st_nlink: u32,
+    pub st_uid: u32,
+    pub st_gid: u32,
+    pub st_rdev: u64,
+    pub __pad1: u64,
+    pub st_size: i64,
+    pub st_blksize: i32,
+    pub __pad2: i32,
+    pub st_blocks: i64,
+    pub st_atime: i64,
+    pub st_atime_nsec: i64,
+    pub st_mtime: i64,
+    pub st_mtime_nsec: i64,
+    pub st_ctime: i64,
+    pub st_ctime_nsec: i64,
+    pub __unused: [i32; 2],
+}
+
+impl Stat {
+    pub const fn zeroed() -> Self {
+        #[cfg(target_arch = "x86_64")]
+        {
+            Self {
+                st_dev: 0,
+                st_ino: 0,
+                st_nlink: 0,
+                st_mode: 0,
+                st_uid: 0,
+                st_gid: 0,
+                __pad0: 0,
+                st_rdev: 0,
+                st_size: 0,
+                st_blksize: 0,
+                st_blocks: 0,
+                st_atime: 0,
+                st_atime_nsec: 0,
+                st_mtime: 0,
+                st_mtime_nsec: 0,
+                st_ctime: 0,
+                st_ctime_nsec: 0,
+                __unused: [0; 3],
+            }
+        }
+        #[cfg(target_arch = "aarch64")]
+        {
+            Self {
+                st_dev: 0,
+                st_ino: 0,
+                st_mode: 0,
+                st_nlink: 0,
+                st_uid: 0,
+                st_gid: 0,
+                st_rdev: 0,
+                __pad1: 0,
+                st_size: 0,
+                st_blksize: 0,
+                __pad2: 0,
+                st_blocks: 0,
+                st_atime: 0,
+                st_atime_nsec: 0,
+                st_mtime: 0,
+                st_mtime_nsec: 0,
+                st_ctime: 0,
+                st_ctime_nsec: 0,
+                __unused: [0; 2],
+            }
+        }
+    }
 }
 
 pub type SigHandler = extern "C" fn(c_int);
@@ -301,8 +396,10 @@ extern "C" {
     pub fn mknod(path: *const c_char, mode: u32, dev: u64) -> c_int;
     pub fn mkdir(path: *const c_char, mode: u32) -> c_int;
     pub fn symlink(target: *const c_char, linkpath: *const c_char) -> c_int;
+    pub fn link(oldpath: *const c_char, newpath: *const c_char) -> c_int;
     pub fn unlink(path: *const c_char) -> c_int;
     pub fn chown(path: *const c_char, owner: u32, group: u32) -> c_int;
+    pub fn lchown(path: *const c_char, owner: u32, group: u32) -> c_int;
     pub fn chmod(path: *const c_char, mode: u32) -> c_int;
     pub fn stat(path: *const c_char, buf: *mut Stat) -> c_int;
     pub fn chroot(path: *const c_char) -> c_int;

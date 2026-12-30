@@ -10,6 +10,7 @@ pub mod docker_api;
 pub mod docker_api_handlers;
 pub mod ed25519;
 pub mod exec;
+pub mod gpu;
 pub mod kernel;
 pub mod mcp;
 pub mod mesh;

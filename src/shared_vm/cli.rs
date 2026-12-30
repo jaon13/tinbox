@@ -278,6 +278,7 @@ pub fn run_via_shared_vm(
         cols: opts.cols.unwrap_or(auto_cols),
         rows: opts.rows.unwrap_or(auto_rows),
         detached: opts.detach,
+        gpu: false,
     };
 
     let info = match SharedVmClient::run_container(spec) {

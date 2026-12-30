@@ -1,4 +1,4 @@
-//! OCI manifest resolution (`linux/amd64`), SHA-256 verified blob download, and pull orchestration.
+//! OCI manifest resolution (`linux/amd64` / `linux/arm64`), SHA-256 verified blob download, and pull orchestration.
 
 use std::fs::{self, File};
 use std::io::{Read, Write};
@@ -41,6 +41,8 @@ struct Platform {
     architecture: String,
     #[serde(default)]
     os: String,
+    #[serde(default)]
+    variant: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -103,15 +105,52 @@ fn fetch_manifest_bytes(
     Ok((bytes, digest))
 }
 
-fn select_linux_amd64_digest(manifests: &[Descriptor]) -> Result<String, String> {
-    let chosen = manifests.iter().find(|m| {
-        m.platform
-            .as_ref()
-            .is_some_and(|p| p.os == "linux" && p.architecture == "amd64")
-    });
+/// Returns the default OCI architecture matching the compiled host (`"arm64"` or `"amd64"`).
+#[must_use]
+pub fn default_oci_arch() -> &'static str {
+    #[cfg(target_arch = "aarch64")]
+    {
+        "arm64"
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        "amd64"
+    }
+}
+
+/// Parses a `--platform` string into a canonical OCI architecture (`"amd64"` or `"arm64"`).
+pub fn parse_oci_platform_arch(platform: &str) -> Result<&'static str, String> {
+    match platform.trim().to_ascii_lowercase().as_str() {
+        "linux/amd64" | "amd64" | "x86_64" | "x64" => Ok("amd64"),
+        "linux/arm64" | "linux/arm64/v8" | "arm64" | "aarch64" => Ok("arm64"),
+        other => Err(format!(
+            "Unsupported --platform '{other}' (expected linux/amd64 or linux/arm64)"
+        )),
+    }
+}
+
+fn select_linux_arch_digest(manifests: &[Descriptor], target_arch: &str) -> Result<String, String> {
+    let chosen = manifests
+        .iter()
+        .find(|m| {
+            m.platform.as_ref().is_some_and(|p| {
+                p.os == "linux"
+                    && p.architecture == target_arch
+                    && (target_arch != "arm64" || p.variant.is_empty() || p.variant == "v8")
+            })
+        })
+        .or_else(|| {
+            manifests.iter().find(|m| {
+                m.platform
+                    .as_ref()
+                    .is_some_and(|p| p.os == "linux" && p.architecture == target_arch)
+            })
+        });
     match chosen {
         Some(desc) => Ok(desc.digest.clone()),
-        None => Err("Manifest list / OCI index contains no linux/amd64 entry".to_owned()),
+        None => Err(format!(
+            "Manifest list / OCI index contains no linux/{target_arch} entry"
+        )),
     }
 }
 
@@ -196,6 +235,7 @@ fn pull_from_registry(
     img: &ImageRef,
     store: &ImageStore,
     used_fallback: bool,
+    target_arch: &str,
 ) -> Result<PulledImage, AuthGetError> {
     store.ensure_dirs().map_err(AuthGetError::Other)?;
     let cred = lookup_credential(&img.registry);
@@ -208,14 +248,15 @@ fn pull_from_registry(
     })?;
 
     if let Some(list) = env.manifests {
-        let child_digest = select_linux_amd64_digest(&list).map_err(AuthGetError::Other)?;
+        let child_digest =
+            select_linux_arch_digest(&list, target_arch).map_err(AuthGetError::Other)?;
         let (child_bytes, child_hdr_digest) =
             fetch_manifest_bytes(agent, img, &child_digest, &mut token, cred.as_ref())?;
         manifest_bytes = child_bytes;
         manifest_digest = child_hdr_digest;
         env = serde_json::from_slice(&manifest_bytes).map_err(|e| {
             AuthGetError::Other(format!(
-                "Failed to parse linux/amd64 manifest JSON ({}): {e}",
+                "Failed to parse linux/{target_arch} manifest JSON ({}): {e}",
                 env.media_type
             ))
         })?;
@@ -296,13 +337,22 @@ fn pull_from_registry(
     })
 }
 
-/// Pulls an OCI image (`linux/amd64`) directly on Windows using OCI Registry v2.
+/// Pulls an OCI image for the compiled host architecture (`linux/amd64` or `linux/arm64`).
 ///
 /// Falls back to `public.ecr.aws/docker/library/<name>:<tag>` ONLY if Docker Hub returns HTTP 429.
 pub fn pull_oci_image(reference: &str, store: &ImageStore) -> Result<PulledImage, String> {
+    pull_oci_image_for_arch(reference, store, default_oci_arch())
+}
+
+/// Pulls an OCI image for an explicit target architecture (`"amd64"` or `"arm64"`).
+pub fn pull_oci_image_for_arch(
+    reference: &str,
+    store: &ImageStore,
+    target_arch: &str,
+) -> Result<PulledImage, String> {
     let parsed = ImageRef::parse(reference)?;
     let agent = build_http_agent()?;
-    match pull_from_registry(&agent, &parsed, store, false) {
+    match pull_from_registry(&agent, &parsed, store, false, target_arch) {
         Ok(pulled) => Ok(pulled),
         Err(AuthGetError::RateLimited(msg)) => {
             if let Some(fallback) = parsed.docker_hub_ecr_fallback() {
@@ -310,13 +360,57 @@ pub fn pull_oci_image(reference: &str, store: &ImageStore) -> Result<PulledImage
                     "Warning: {msg}; falling back to {}/{}:{}",
                     fallback.registry, fallback.repository, fallback.reference
                 );
-                pull_from_registry(&agent, &fallback, store, true).map_err(|e| match e {
-                    AuthGetError::RateLimited(m) | AuthGetError::Other(m) => m,
-                })
+                pull_from_registry(&agent, &fallback, store, true, target_arch)
+                    .map_err(|e| match e {
+                        AuthGetError::RateLimited(m) | AuthGetError::Other(m) => m,
+                    })
             } else {
                 Err(msg)
             }
         }
         Err(AuthGetError::Other(msg)) => Err(msg),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_platform_and_selects_linux_arch_digest() {
+        assert_eq!(parse_oci_platform_arch("linux/amd64").unwrap(), "amd64");
+        assert_eq!(parse_oci_platform_arch("aarch64").unwrap(), "arm64");
+        assert_eq!(parse_oci_platform_arch("linux/arm64/v8").unwrap(), "arm64");
+        assert!(parse_oci_platform_arch("windows/amd64").is_err());
+
+        let manifests = vec![
+            Descriptor {
+                media_type: String::new(),
+                digest: "sha256:amd64".to_owned(),
+                platform: Some(Platform {
+                    os: "linux".to_owned(),
+                    architecture: "amd64".to_owned(),
+                    variant: String::new(),
+                }),
+            },
+            Descriptor {
+                media_type: String::new(),
+                digest: "sha256:arm64v8".to_owned(),
+                platform: Some(Platform {
+                    os: "linux".to_owned(),
+                    architecture: "arm64".to_owned(),
+                    variant: "v8".to_owned(),
+                }),
+            },
+        ];
+        assert_eq!(
+            select_linux_arch_digest(&manifests, "amd64").unwrap(),
+            "sha256:amd64"
+        );
+        assert_eq!(
+            select_linux_arch_digest(&manifests, "arm64").unwrap(),
+            "sha256:arm64v8"
+        );
+        assert!(select_linux_arch_digest(&manifests, "riscv64").is_err());
     }
 }

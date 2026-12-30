@@ -2,6 +2,7 @@ use crate::sys::{
     self, close_fd, last_err, last_errno, PollFd, SockAddrVm, AF_VSOCK, EAGAIN, EINTR, IPPROTO_TCP,
     POLLIN, SOCK_STREAM, SOL_SOCKET, SO_RCVBUF, SO_REUSEADDR, SO_SNDBUF,
     SO_VM_SOCKETS_BUFFER_MAX_SIZE, SO_VM_SOCKETS_BUFFER_SIZE, TCP_NODELAY, VMADDR_CID_ANY,
+    VMADDR_CID_HOST,
 };
 use std::io;
 use std::os::raw::{c_int, c_void};
@@ -129,6 +130,39 @@ pub fn vsock_listen(port: u32, backlog: c_int) -> Result<c_int, String> {
     Ok(fd)
 }
 
+pub fn vsock_connect_host(port: u32) -> Result<c_int, String> {
+    // SAFETY: Creating AF_VSOCK stream socket to connect to host.
+    let fd = unsafe { sys::socket(AF_VSOCK, SOCK_STREAM, 0) };
+    if fd < 0 {
+        return Err(last_err(&format!("socket AF_VSOCK connect port {port}")));
+    }
+    if let Err(e) = sys::set_cloexec(fd) {
+        eprintln!("[guestd] vsock connect set_cloexec: {e}");
+    }
+    let addr = SockAddrVm {
+        svm_family: AF_VSOCK as u16,
+        svm_reserved1: 0,
+        svm_port: port,
+        svm_cid: VMADDR_CID_HOST,
+        svm_flags: 0,
+        svm_zero: [0u8; 3],
+    };
+    // SAFETY: addr matches Linux struct sockaddr_vm (16 bytes).
+    if unsafe {
+        sys::connect(
+            fd,
+            &addr as *const SockAddrVm as *const c_void,
+            std::mem::size_of::<SockAddrVm>() as u32,
+        )
+    } != 0
+    {
+        let err = last_err(&format!("connect AF_VSOCK host:{port}"));
+        close_fd(fd);
+        return Err(err);
+    }
+    Ok(fd)
+}
+
 pub fn vsock_accept(listen_fd: c_int) -> io::Result<c_int> {
     let mut peer = SockAddrVm {
         svm_family: 0,
@@ -196,7 +230,29 @@ pub fn serve_vsock_loop<F>(
 where
     F: FnMut(c_int),
 {
-    let listen_fd = vsock_listen(port, backlog)?;
+    let mut listen_fd = -1;
+    let mut last_err_msg = String::new();
+    for attempt in 0..100 {
+        if shutdown.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        match vsock_listen(port, backlog) {
+            Ok(fd) => {
+                listen_fd = fd;
+                break;
+            }
+            Err(e) => {
+                last_err_msg = e;
+                if attempt == 0 || attempt % 20 == 19 {
+                    eprintln!("[guestd] {label} vsock_listen retry {attempt}: {last_err_msg}");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+    if listen_fd < 0 {
+        return Err(last_err_msg);
+    }
     eprintln!("[guestd] {label} server listening on AF_VSOCK:{port}");
     while !shutdown.load(Ordering::Relaxed) {
         if !poll_readable(listen_fd, 250) {
