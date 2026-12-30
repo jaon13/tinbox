@@ -2,6 +2,11 @@
 
 All notable changes to `tinbox` and `tinbox-ui` are documented in this file.
 
+## [0.3.1] - 2026-12-30
+
+### Fixed
+- **Static MSVC CRT linking (`.cargo/config.toml`)**: Enabled `-C target-feature=+crt-static` for `x86_64-pc-windows-msvc` so `tinbox.exe` and `tinbox-ui.exe` run standalone on clean Windows installations with **zero `VCRUNTIME140.dll` dependency** (resolves WinGet sandbox `--skip-dependencies` exit `-1073741515` / `0xC0000135` without requiring `Microsoft.VCRedist.2015+.x64`).
+
 ## [0.3.0] - 2026-12-29
 
 ### Added

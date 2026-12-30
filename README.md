@@ -105,10 +105,10 @@ Additional isolated microVM & build highlights:
 
 ### Install (`GitHub Releases` Installer / `crates.io`) or Build from Source
 
-- **Windows Setup Installer (no UAC required)**: download `tinbox-v0.3.0-x86_64-pc-windows-msvc-setup.exe` (or the portable `.zip`) from [GitHub Releases](https://github.com/jaon13/tinbox/releases).
+- **Windows Setup Installer (no UAC, zero VC++ runtime dependency)**: download `tinbox-v0.3.1-x86_64-pc-windows-msvc-setup.exe` (or the portable `.zip`) from [GitHub Releases](https://github.com/jaon13/tinbox/releases).
 
 ```powershell
-# Once v0.3.0 is published on crates.io:
+# Or install via Cargo (crates.io):
 cargo install tinbox
 cargo install tinbox-ui
 
