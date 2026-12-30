@@ -32,6 +32,9 @@ WizardStyle=modern
 LicenseFile={#StageDir}\LICENSE-MIT
 OutputDir={#OutDir}
 OutputBaseFilename=tinbox-{#MyAppTag}-x86_64-pc-windows-msvc-setup
+#ifdef IconFile
+SetupIconFile={#IconFile}
+#endif
 UninstallDisplayIcon={app}\tinbox-ui.exe
 
 [Languages]

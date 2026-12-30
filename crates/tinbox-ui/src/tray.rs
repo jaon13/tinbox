@@ -466,8 +466,11 @@ mod tests {
         assert_eq!(buf[3], 0);
         let center = (16 * 32 + 16) * 4;
         assert_eq!(buf[center + 3], 255);
-        assert!(buf[center] > 200);
-        assert!(buf[center + 1] > 150);
+        // Emerald micro-container core sits in the upper half of the Open Tin Box icon.
+        let core = (11 * 32 + 16) * 4;
+        assert_eq!(buf[core + 3], 255);
+        assert!(buf[core + 1] > 150);
+        assert!(buf[core] > 100);
     }
 
     #[test]

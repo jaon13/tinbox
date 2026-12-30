@@ -128,6 +128,31 @@ fn print_help() {
     );
 }
 
+fn load_window_icon() -> Option<eframe::egui::IconData> {
+    let bytes: &[u8] = include_bytes!("../assets/icons/tinbox-64.png");
+    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    let mut reader = decoder.read_info().ok()?;
+    let mut buf = vec![0_u8; reader.output_buffer_size()?];
+    let info = reader.next_frame(&mut buf).ok()?;
+    let raw = &buf[..info.buffer_size()];
+    let rgba = match info.color_type {
+        png::ColorType::Rgba => raw.to_vec(),
+        png::ColorType::Rgb => {
+            let mut out = Vec::with_capacity((info.width * info.height * 4) as usize);
+            for chunk in raw.as_chunks::<3>().0 {
+                out.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+            }
+            out
+        }
+        _ => return None,
+    };
+    Some(eframe::egui::IconData {
+        rgba,
+        width: info.width,
+        height: info.height,
+    })
+}
+
 fn main() -> ExitCode {
     let raw_args: Vec<String> = std::env::args().collect();
     let parsed = match parse_cli_args(&raw_args) {
@@ -180,6 +205,9 @@ fn main() -> ExitCode {
         .with_title("Tinbox — Native Windows MicroVM Containers")
         .with_inner_size([1280.0, 800.0])
         .with_min_inner_size([980.0, 640.0]);
+    if let Some(icon) = load_window_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     if start_minimized {
         viewport = viewport.with_visible(false);
     }

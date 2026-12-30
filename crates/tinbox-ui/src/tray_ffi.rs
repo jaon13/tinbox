@@ -210,50 +210,39 @@ pub fn to_wide_null(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// Generates a 32x32 premultiplied BGRA icon buffer (dark-navy rounded tile + cyan box motif).
+/// Decodes the embedded 32x32 Open Tin Box PNG into premultiplied BGRA for the system tray.
 #[must_use]
 pub fn build_tray_icon_bgra() -> Vec<u8> {
     let size = ICON_SIZE as usize;
-    let mut buf = vec![0_u8; size * size * 4];
-    let r_corner = 6.0_f32;
-    let half = (size as f32 - 1.0) * 0.5;
-    let inner_half = half - r_corner;
-    for y in 0..size {
-        for x in 0..size {
-            let dx = ((x as f32 - half).abs() - inner_half).max(0.0);
-            let dy = ((y as f32 - half).abs() - inner_half).max(0.0);
-            let dist = (dx * dx + dy * dy).sqrt();
-            if dist > r_corner + 0.6 {
-                continue;
+    let png_bytes: &[u8] = include_bytes!("../assets/icons/tinbox-32.png");
+    if let Ok(mut reader) = png::Decoder::new(std::io::Cursor::new(png_bytes)).read_info() {
+        if let Some(buf_len) = reader.output_buffer_size() {
+            let mut raw = vec![0_u8; buf_len];
+            if let Ok(info) = reader.next_frame(&mut raw) {
+                if info.width == size as u32
+                    && info.height == size as u32
+                    && info.color_type == png::ColorType::Rgba
+                {
+                    let mut out = vec![0_u8; size * size * 4];
+                    let src = &raw[..info.buffer_size()];
+                    for (dst_px, src_px) in out
+                        .as_chunks_mut::<4>()
+                        .0
+                        .iter_mut()
+                        .zip(src.as_chunks::<4>().0.iter())
+                    {
+                        let a = f32::from(src_px[3]) / 255.0;
+                        dst_px[0] = (f32::from(src_px[2]) * a).round() as u8;
+                        dst_px[1] = (f32::from(src_px[1]) * a).round() as u8;
+                        dst_px[2] = (f32::from(src_px[0]) * a).round() as u8;
+                        dst_px[3] = src_px[3];
+                    }
+                    return out;
+                }
             }
-            let alpha = if dist > r_corner - 0.5 {
-                ((r_corner + 0.6 - dist) / 1.1).clamp(0.0, 1.0)
-            } else {
-                1.0
-            };
-            let on_rim = dist > r_corner - 1.6;
-            let in_frame = (7..=24).contains(&x)
-                && (7..=24).contains(&y)
-                && (x <= 9 || x >= 22 || y <= 9 || y >= 22);
-            let in_top_cap = (7..=24).contains(&x) && (7..=12).contains(&y);
-            let in_core = (13..=18).contains(&x) && (15..=20).contains(&y);
-            let (r, g, b) = if in_core || (in_top_cap && in_frame) {
-                (56_u8, 189_u8, 248_u8)
-            } else if in_frame {
-                (59_u8, 130_u8, 246_u8)
-            } else if on_rim {
-                (48_u8, 66_u8, 102_u8)
-            } else {
-                (17_u8, 24_u8, 39_u8)
-            };
-            let off = (y * size + x) * 4;
-            buf[off] = (f32::from(b) * alpha) as u8;
-            buf[off + 1] = (f32::from(g) * alpha) as u8;
-            buf[off + 2] = (f32::from(r) * alpha) as u8;
-            buf[off + 3] = (255.0 * alpha) as u8;
         }
     }
-    buf
+    vec![0_u8; size * size * 4]
 }
 
 pub fn new_notify_icon_data(hwnd: Hwnd, hicon: HIcon, tooltip: &str) -> NotifyIconDataW {

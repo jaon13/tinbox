@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#182235"/>
+      <stop offset="100%" stop-color="#0b101b"/>
+    </linearGradient>
+    <linearGradient id="core" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)" stroke="#334a73" stroke-width="2.6"/>
+  <path d="M24 56 L64 76 L104 56 L104 88 L64 108 L24 88 Z" fill="#2563eb"/>
+  <path d="M64 76 L104 56 L104 88 L64 108 Z" fill="#1e40af"/>
+  <polygon points="24,56 64,36 104,56 64,76" fill="#0f172a" fill-opacity="0.74"/>
+  <path d="M24 56 L15 44 L55 24 L64 36 Z" fill="#60a5fa" opacity="0.68"/>
+  <path d="M104 56 L113 44 L73 24 L64 36 Z" fill="#3b82f6" opacity="0.84"/>
+  <polyline points="24,56 64,76 104,56" fill="none" stroke="#93c5fd" stroke-opacity="0.6" stroke-width="1.6"/>
+  <line x1="64" y1="76" x2="64" y2="108" stroke="#60a5fa" stroke-opacity="0.47" stroke-width="1.6"/>
+  <polygon points="64,25 83,36 64,47 45,36" fill="#6ee7b7"/>
+  <polygon points="45,36 64,47 64,66 45,55" fill="url(#core)"/>
+  <polygon points="83,36 64,47 64,66 83,55" fill="#047857"/>
+</svg>

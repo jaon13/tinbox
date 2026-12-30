@@ -99,6 +99,9 @@ def build_installer(
     for define_name, isl_file in OPTIONAL_ISL_LANGUAGES:
         if (langs_dir / isl_file).is_file():
             cmd.append(f"/D{define_name}=1")
+    ico_path = repo_root / "assets" / "icons" / "tinbox.ico"
+    if ico_path.is_file():
+        cmd.append(f"/DIconFile={ico_path}")
     cmd.append(str(iss_path))
 
     print(f"=== Building Windows Installer with {iscc} ===")

@@ -34,6 +34,8 @@ keywords = ["container", "microvm", "whpx", "openvmm", "windows"]
 categories = ["virtualization", "command-line-utilities", "os::windows-apis"]
 include = [
     "/src/**",
+    "/build.rs",
+    "/assets/icons/tinbox.ico",
     "/skills/tinbox/SKILL.md",
     "/Cargo.toml",
     "/LICENSE",

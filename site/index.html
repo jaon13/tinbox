@@ -5,13 +5,35 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>tinbox — Native Windows MicroVM Container Engine</title>
   <meta name="description" content="Lightweight native Windows microVM container engine built in Rust on WHPX and OpenVMM, with Shared VM br0/veth networking, OCI auto-pull & search, MCP stdio server, and a native desktop UI." />
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="alternate icon" href="favicon.ico" />
+  <script>
+    (function () {
+      var p = new URLSearchParams(location.search);
+      var t = p.get("theme") || localStorage.getItem("tinbox_site_theme") || "dark";
+      var l = p.get("lang") || localStorage.getItem("tinbox_site_lang") || "en";
+      document.documentElement.dataset.theme = t === "light" ? "light" : "dark";
+      document.documentElement.lang = l === "ko" ? "ko" : "en";
+    })();
+  </script>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <header class="site-header">
     <div class="container nav-inner">
       <a class="brand" href="#top">
-        <span class="brand-mark">tb</span>
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 128 128" width="28" height="28">
+            <rect x="4" y="4" width="120" height="120" rx="28" fill="#131c2e" stroke="#334a73" stroke-width="4"/>
+            <path d="M24 56 L64 76 L104 56 L104 88 L64 108 L24 88 Z" fill="#2563eb"/>
+            <path d="M64 76 L104 56 L104 88 L64 108 Z" fill="#1e40af"/>
+            <path d="M24 56 L15 44 L55 24 L64 36 Z" fill="#60a5fa" opacity="0.68"/>
+            <path d="M104 56 L113 44 L73 24 L64 36 Z" fill="#3b82f6" opacity="0.84"/>
+            <polygon points="64,25 83,36 64,47 45,36" fill="#6ee7b7"/>
+            <polygon points="45,36 64,47 64,66 45,55" fill="#10b981"/>
+            <polygon points="83,36 64,47 64,66 83,55" fill="#047857"/>
+          </svg>
+        </span>
         <span>tinbox</span>
         <span class="brand-ver">v0.3.1</span>
       </a>
@@ -21,6 +43,7 @@
         <a href="#gui" data-i18n="nav.gui">Desktop UI</a>
         <a href="#mcp" data-i18n="nav.mcp">MCP</a>
         <a href="#docs" data-i18n="nav.docs">Docs</a>
+        <a href="https://github.com/jaon13/tinbox/wiki" target="_blank" rel="noopener" data-i18n="nav.wiki">Wiki</a>
         <a href="#security" data-i18n="nav.security">Security</a>
       </nav>
       <div class="nav-actions">
@@ -37,16 +60,23 @@
       <div class="container">
         <div class="hero-badge">
           <span class="hero-dot" aria-hidden="true"></span>
-          <span data-i18n="hero.badge">v0.3.1 · Rust · WHPX + OpenVMM · MIT OR Apache-2.0</span>
+          <span class="hero-badge-seg">v0.3.1</span>
+          <span class="hero-badge-seg" aria-hidden="true">·</span>
+          <span class="hero-badge-seg">Rust</span>
+          <span class="hero-badge-seg" aria-hidden="true">·</span>
+          <span class="hero-badge-seg">WHPX + OpenVMM</span>
+          <span class="hero-badge-seg" aria-hidden="true">·</span>
+          <span class="hero-badge-seg">MIT OR Apache-2.0</span>
         </div>
         <h1 data-i18n="hero.title">Native Windows MicroVM Container Engine</h1>
         <p class="hero-sub" data-i18n="hero.sub">
-          Run OCI containers natively on Windows with a persistent Shared OpenVMM VM (12.88 GiB/s br0/veth, 139 MB for 5 containers), built-in MCP server for AI agents, and an OrbStack-style Rust desktop UI.
+          Persistent Shared OpenVMM VM delivering 12.88 GiB/s br0/veth and 139 MB RAM for 5 containers, paired with a standard MCP server and a native Rust desktop UI.
         </p>
         <div class="hero-ctas">
           <a class="btn btn-primary" href="#docs" data-i18n="hero.cta_quick">Quickstart</a>
-          <a class="btn" href="https://github.com/jaon13/tinbox/releases" target="_blank" rel="noopener" data-i18n="hero.cta_rel">GitHub Releases</a>
+          <a class="btn" href="https://github.com/jaon13/tinbox/releases/latest" target="_blank" rel="noopener" data-i18n="hero.cta_rel">Download v0.3.1</a>
           <a class="btn" href="#mcp" data-i18n="hero.cta_mcp">MCP Setup</a>
+          <a class="btn" href="https://github.com/jaon13/tinbox/wiki" target="_blank" rel="noopener" data-i18n="hero.cta_wiki">Wiki</a>
         </div>
 
         <div class="stat-row">
@@ -60,11 +90,11 @@
           </div>
           <div class="stat-pill">
             <div class="stat-val">14 Tools</div>
-            <div class="stat-lbl" data-i18n="stat.3">Standard MCP Tools</div>
+            <div class="stat-lbl" data-i18n="stat.3">Standard MCP + 4 Prompts</div>
           </div>
           <div class="stat-pill">
-            <div class="stat-val">MIT / Apache</div>
-            <div class="stat-lbl" data-i18n="stat.4">Permissive Dual License</div>
+            <div class="stat-val">0 VC++ DLL</div>
+            <div class="stat-lbl" data-i18n="stat.4">Static CRT Standalone</div>
           </div>
         </div>
 
@@ -85,12 +115,11 @@
         <div class="section-head">
           <div class="section-kicker" data-i18n="feat.kicker">Architecture</div>
           <h2 data-i18n="feat.title">Shared OpenVMM VM by default. Full microVM isolation on demand.</h2>
-          <p class="section-desc" data-i18n="feat.desc">One lightweight OpenVMM Linux VM handles everyday containers over Linux br0/veth networking, while --isolate launches a dedicated hypervisor sandbox per container.</p>
+          <p class="section-desc" data-i18n="feat.desc">Everyday containers share one lightweight OpenVMM Linux VM over br0/veth networking. Pass --isolate whenever you need a dedicated kernel sandbox.</p>
         </div>
 
         <div class="arch-card" aria-label="Architecture diagram">
           <svg class="arch-svg" viewBox="0 0 920 220" role="img" aria-label="tinbox architecture diagram">
-            <!-- Clients -->
             <rect class="box" x="16" y="20" width="150" height="36" rx="8" />
             <text class="lbl" x="91" y="42" text-anchor="middle">tinbox CLI / TUI</text>
             <rect class="box" x="16" y="68" width="150" height="36" rx="8" />
@@ -100,35 +129,28 @@
             <rect class="box" x="16" y="164" width="150" height="36" rx="8" />
             <text class="lbl" x="91" y="186" text-anchor="middle">Docker Pipe v1.45</text>
 
-            <!-- Connectors to core -->
             <path class="conn" d="M166 38 L215 110 M166 86 L215 110 M166 134 L215 110 M166 182 L215 110" />
 
-            <!-- Core -->
             <rect class="box" x="215" y="62" width="190" height="96" rx="10" />
             <text class="lbl" x="310" y="94" text-anchor="middle">tinbox core (Rust)</text>
             <text class="sub" x="310" y="116" text-anchor="middle">OCI v2 Search / Auto-Pull</text>
             <text class="sub" x="310" y="134" text-anchor="middle">Parallel zlib-rs EROFS</text>
 
-            <!-- Branches -->
             <path class="conn" d="M405 92 L462 62 M405 128 L462 158" />
 
-            <!-- Shared VM -->
             <rect class="box-emerald" x="462" y="16" width="215" height="90" rx="10" />
             <text class="lbl" x="569" y="42" text-anchor="middle">Shared OpenVMM VM (default)</text>
             <text class="sub" x="569" y="62" text-anchor="middle">\\.\pipe\tinbox_shared_vm</text>
             <text class="sub" x="569" y="80" text-anchor="middle">DynamicPortManager + vsock</text>
             <text class="sub" x="569" y="96" text-anchor="middle">SingleInstanceGuard mutex</text>
 
-            <!-- Isolated -->
             <rect class="box" x="462" y="122" width="215" height="82" rx="10" />
             <text class="lbl" x="569" y="148" text-anchor="middle">Isolated MicroVM (--isolate)</text>
             <text class="sub" x="569" y="168" text-anchor="middle">--backend whpx | openvmm</text>
             <text class="sub" x="569" y="186" text-anchor="middle">CoW snapshots + whpx-ctr-init</text>
 
-            <!-- Connectors to guests -->
             <path class="conn" d="M677 61 L718 61 M677 163 L718 163" />
 
-            <!-- External kernels -->
             <rect class="box-soft" x="718" y="16" width="186" height="90" rx="10" />
             <text class="lbl" x="811" y="44" text-anchor="middle">tinbox-guestd (musl)</text>
             <text class="sub" x="811" y="64" text-anchor="middle">Linux br0 / veth bridge</text>
@@ -146,32 +168,32 @@
           <article class="card">
             <span class="card-tag emerald" data-i18n="feat.c1.tag">Default Mode</span>
             <h3 data-i18n="feat.c1.title">Persistent Shared VM</h3>
-            <p data-i18n="feat.c1.body">Managed by tinbox __vm-daemon with SingleInstanceGuard mutex protection, tinbox-guestd, br0/veth mesh, dynamic -p host forwarding, and automatic idle shutdown.</p>
+            <p data-i18n="feat.c1.body">Single OpenVMM daemon with mutex race protection, br0/veth bridge, dynamic -p port forwarding, and automatic idle shutdown.</p>
           </article>
           <article class="card">
             <span class="card-tag" data-i18n="feat.c2.tag">Registry UX</span>
-            <h3 data-i18n="feat.c2.title">Auto-Pull, Search & Local Auth</h3>
-            <p data-i18n="feat.c2.body">Built-in --pull missing|always|never, explicit docker.io / quay.io search, OCI v2 tag listing, and local ~/.tinbox/auth.json with read-only ~/.docker/config.json fallback.</p>
+            <h3 data-i18n="feat.c2.title">Auto-Pull, Search &amp; Auth</h3>
+            <p data-i18n="feat.c2.body">Supports --pull missing|always|never, on-demand docker.io / quay.io search, tag listing, and local-only auth.json credentials.</p>
           </article>
           <article class="card">
             <span class="card-tag" data-i18n="feat.c3.tag">AI Native</span>
-            <h3 data-i18n="feat.c3.title">Standard MCP stdio Server</h3>
-            <p data-i18n="feat.c3.body">Pure-Rust JSON-RPC 2.0 (2025-03-26 / 2024-11-05) exposing 14 annotated tools and 4 read-only resources for Antigravity, Cursor, Claude, VS Code, Windsurf, and Codex.</p>
+            <h3 data-i18n="feat.c3.title">MCP Server + Agent Skill</h3>
+            <p data-i18n="feat.c3.body">Zero-dep Rust JSON-RPC 2.0 server with 14 tools, 4 resources, 4 workflow prompts, and a portable SKILL.md guide.</p>
           </article>
           <article class="card">
             <span class="card-tag" data-i18n="feat.c4.tag">Native UI</span>
             <h3 data-i18n="feat.c4.title">Desktop GUI + TUI</h3>
-            <p data-i18n="feat.c4.body">egui/eframe GUI with live Dark/Light/System themes, 5 auto-discovered languages, 4-tab searchable Settings, system tray, and a Lazydocker-style ratatui TUI.</p>
+            <p data-i18n="feat.c4.body">Live Dark/Light/System themes, 5 languages, 4-tab searchable Settings, system tray, and a Lazydocker-style ratatui TUI.</p>
           </article>
           <article class="card">
             <span class="card-tag" data-i18n="feat.c5.tag">Compatibility</span>
-            <h3 data-i18n="feat.c5.title">Docker CLI & Named Pipe API</h3>
-            <p data-i18n="feat.c5.body">Supports Compose stacks, volumes, multi-stage Dockerfile builds, restart policies, and Docker Engine API v1.45 over current-user SDDL Named Pipe.</p>
+            <h3 data-i18n="feat.c5.title">Docker CLI &amp; Pipe API</h3>
+            <p data-i18n="feat.c5.body">Compose stacks, ext2 volumes, multi-stage Dockerfile builds, restart policies, and Docker API v1.45 over Named Pipe.</p>
           </article>
           <article class="card">
             <span class="card-tag amber" data-i18n="feat.c6.tag">Compliance</span>
             <h3 data-i18n="feat.c6.title">Strict License Separation</h3>
-            <p data-i18n="feat.c6.body">Zero GPL crates in tinbox (enforced by cargo-deny). Linux kernels (GPL-2.0-only) are hosted externally with Ed25519 + SHA-256 verification.</p>
+            <p data-i18n="feat.c6.body">Zero GPL crates enforced by cargo-deny. External GPL-2.0-only Linux kernels are verified with Ed25519 + SHA-256.</p>
           </article>
         </div>
       </div>
@@ -183,14 +205,14 @@
         <div class="section-head">
           <div class="section-kicker" data-i18n="bench.kicker">Benchmarks</div>
           <h2 data-i18n="bench.title">Idle Release Benchmarks vs WSL2</h2>
-          <p class="section-desc" data-i18n="bench.desc">Measured on Windows 11 at idle CPU (3% → 12%) with target\release\tinbox.exe (Shared OpenVMM VM) compared against WSL2 kernel 6.18.58.1.</p>
+          <p class="section-desc" data-i18n="bench.desc">Measured on Windows 11 at idle CPU (3% → 12%) comparing tinbox Shared VM against WSL2 kernel 6.18.58.1.</p>
         </div>
 
         <div class="bench-grid">
           <div class="bench-card">
             <div class="bench-title">
               <h3 data-i18n="bench.b1">Container↔Container br0/veth (64 MiB × 10)</h3>
-              <span class="bench-unit">MiB/s (peak / med)</span>
+              <span class="bench-unit">MiB/s</span>
             </div>
             <div class="bar-group">
               <div class="bar-row">
@@ -219,7 +241,7 @@
           <div class="bench-card">
             <div class="bench-title">
               <h3 data-i18n="bench.b2">Container↔Container br0/veth (256 MiB × 10)</h3>
-              <span class="bench-unit">MiB/s (peak / med)</span>
+              <span class="bench-unit">MiB/s</span>
             </div>
             <div class="bar-group">
               <div class="bar-row">
@@ -248,7 +270,7 @@
           <div class="bench-card">
             <div class="bench-title">
               <h3 data-i18n="bench.b3">Host Dynamic -p Forward (64 MiB × 5)</h3>
-              <span class="bench-unit">MiB/s (peak / med)</span>
+              <span class="bench-unit">MiB/s</span>
             </div>
             <div class="bar-group">
               <div class="bar-row">
@@ -276,8 +298,8 @@
 
           <div class="bench-card">
             <div class="bench-title">
-              <h3 data-i18n="bench.b4">br0/veth TCP RTT (P50, lower is better)</h3>
-              <span class="bench-unit">ms (P50 / P95)</span>
+              <h3 data-i18n="bench.b4">br0/veth TCP RTT (lower is better)</h3>
+              <span class="bench-unit">ms</span>
             </div>
             <div class="bar-group">
               <div class="bar-row">
@@ -312,7 +334,7 @@
         </div>
 
         <p class="footnote" data-i18n="bench.foot">
-          Additional highlights: minimal WHPX cold boot 115.78 ms (P50) · CoW snapshot restore 22.86 ms (WHPX) / 33.30 ms (OpenVMM) · Parallel zlib-rs EROFS build 118.35 ms (redis:7-alpine).
+          Additional highlights: WHPX cold boot 115.78 ms (P50) · CoW snapshot restore 22.86 ms (WHPX) / 33.30 ms (OpenVMM) · zlib-rs EROFS build 118.35 ms (redis:7-alpine).
         </p>
       </div>
     </section>
@@ -323,7 +345,7 @@
         <div class="section-head">
           <div class="section-kicker" data-i18n="gui.kicker">Desktop GUI</div>
           <h2 data-i18n="gui.title">OrbStack-style Native Windows Interface</h2>
-          <p class="section-desc" data-i18n="gui.desc">Toggle the site Dark/Light theme in the top bar to switch all 6 live screenshots between real Dark and Light builds of tinbox-ui.exe.</p>
+          <p class="section-desc" data-i18n="gui.desc">Toggle Dark/Light in the top bar to switch all 6 live screenshots between real Dark and Light builds of tinbox-ui.exe.</p>
         </div>
 
         <div class="tab-bar" role="tablist" aria-label="GUI views">
@@ -338,7 +360,7 @@
         <div class="gallery-stage">
           <img id="gallery-img" src="assets/screenshots/dark/gui_images.png" alt="tinbox-ui preview" />
           <div class="gallery-caption">
-            <span id="gallery-cap">8 Quick Picks, explicit on-demand search (docker.io / quay.io), tag selector, and neutral monogram badges.</span>
+            <span id="gallery-cap">8 Quick Picks, on-demand search (docker.io / quay.io), tag selector, and neutral monogram badges.</span>
             <code id="gallery-file">dark/gui_images.png</code>
           </div>
         </div>
@@ -351,7 +373,7 @@
         <div class="section-head">
           <div class="section-kicker" data-i18n="mcp.kicker">AI Agent Control</div>
           <h2 data-i18n="mcp.title">Standard MCP stdio Server (tinbox mcp)</h2>
-          <p class="section-desc" data-i18n="mcp.desc">Zero extra dependencies. Run tinbox mcp --print-config or copy the exact snippet for your client.</p>
+          <p class="section-desc" data-i18n="mcp.desc">Zero extra dependencies. Run tinbox mcp --print-config or copy the snippet for your client below.</p>
         </div>
 
         <div class="mcp-layout">
@@ -400,7 +422,7 @@
               <span class="tool-pill res">tinbox://stacks</span>
             </div>
             <h3 style="margin-top: 20px;" data-i18n="mcp.prompts_title">4 Workflow Prompts &amp; Agent Skill</h3>
-            <p style="margin-top: 4px; font-size: 0.84rem;" data-i18n="mcp.prompts_desc">Built-in MCP prompts/list &amp; prompts/get plus a portable SKILL.md teaching agents Shared VM defaults, non-destructive debugging, and safe cleanup.</p>
+            <p style="margin-top: 4px; font-size: 0.84rem;" data-i18n="mcp.prompts_desc">Built-in prompts/list &amp; prompts/get plus SKILL.md for Shared VM defaults, safe debugging, and cleanup.</p>
             <div class="pill-grid">
               <span class="tool-pill ro">debug-container</span>
               <span class="tool-pill ro">deploy-compose</span>
@@ -408,8 +430,8 @@
               <span class="tool-pill ro">choose-isolation-mode</span>
             </div>
             <div class="doc-link-row">
-              <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/docs/MCP.md" target="_blank" rel="noopener">Full docs/MCP.md →</a>
-              <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/skills/tinbox/SKILL.md" target="_blank" rel="noopener">skills/tinbox/SKILL.md →</a>
+              <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/docs/MCP.md" target="_blank" rel="noopener">docs/MCP.md →</a>
+              <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/skills/tinbox/SKILL.md" target="_blank" rel="noopener">SKILL.md →</a>
             </div>
           </div>
         </div>
@@ -421,8 +443,8 @@
       <div class="container">
         <div class="section-head">
           <div class="section-kicker" data-i18n="docs.kicker">Documentation</div>
-          <h2 data-i18n="docs.title">Get Started in Minutes</h2>
-          <p class="section-desc" data-i18n="docs.desc">Essential guides right here on the landing page, linked to full Markdown manuals on GitHub.</p>
+          <h2 data-i18n="docs.title">Install &amp; Get Started in Minutes</h2>
+          <p class="section-desc" data-i18n="docs.desc">Pick your preferred Windows install method below, or browse the complete GitHub Wiki and Markdown guides.</p>
         </div>
 
         <div class="tab-bar" role="tablist" aria-label="Documentation tabs">
@@ -434,31 +456,35 @@
         </div>
 
         <div class="doc-panel" data-doc-panel="quick">
-          <h3>Quickstart (Windows 10/11 x64 + WHPX)</h3>
-          <p>Download <code>tinbox-v0.3.1-x86_64-pc-windows-msvc-setup.exe</code> (per-user Inno Setup 6 installer, no UAC or VC++ runtime required) or the portable ZIP from <a href="https://github.com/jaon13/tinbox/releases" target="_blank" rel="noopener">GitHub Releases</a>, install via Cargo, or build from source.</p>
+          <h3 data-i18n="doc.q.title">Install tinbox (Windows 10/11 x64 + WHPX)</h3>
+          <p data-i18n="doc.q.body">v0.3.1+ uses static MSVC CRT linking, so no separate VC++ runtime is required. After installing, fetch the external Ed25519-verified Linux kernels once via setup-runtime.ps1.</p>
+
+          <div class="sub-tab-bar" role="tablist" aria-label="Install methods">
+            <button class="sub-tab-btn active" type="button" data-install-tab="exe" data-i18n="inst.t.exe">Windows Installer (.exe)</button>
+            <button class="sub-tab-btn" type="button" data-install-tab="winget" data-i18n="inst.t.winget">WinGet</button>
+            <button class="sub-tab-btn" type="button" data-install-tab="cargo" data-i18n="inst.t.cargo">Cargo (crates.io)</button>
+            <button class="sub-tab-btn" type="button" data-install-tab="zip" data-i18n="inst.t.zip">Portable ZIP</button>
+          </div>
+
           <div class="code-box">
             <div class="code-head">
-              <span>PowerShell</span>
-              <button class="copy-btn" type="button" data-copy-target="doc-quick-code">Copy</button>
+              <span id="inst-label">Windows Installer · Inno Setup 6 (no UAC required)</span>
+              <button class="copy-btn" type="button" data-copy-target="inst-code">Copy</button>
             </div>
-            <pre><code id="doc-quick-code"># Install from crates.io or build from source:
-cargo install tinbox tinbox-ui
-# Or: cargo build --release --workspace
-
-.\target\release\tinbox.exe kernel status
-.\target\release\tinbox.exe run --rm alpine:latest -- echo "hello from tinbox"
-.\target\release\tinbox.exe vm status
-.\target\release\tinbox-ui.exe --theme dark --lang en</code></pre>
+            <pre><code id="inst-code"></code></pre>
           </div>
+          <p id="inst-note" class="install-note"></p>
+
           <div class="doc-link-row">
-            <a class="doc-link" href="https://github.com/jaon13/tinbox#quickstart" target="_blank" rel="noopener">README Quickstart →</a>
+            <a class="doc-link" href="https://github.com/jaon13/tinbox/releases/latest" target="_blank" rel="noopener">GitHub Releases (v0.3.1) →</a>
+            <a class="doc-link" href="https://github.com/jaon13/tinbox/wiki" target="_blank" rel="noopener" data-i18n="docs.wiki_link">Open GitHub Wiki →</a>
             <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/docs/RELEASE_GUIDE.md" target="_blank" rel="noopener">docs/RELEASE_GUIDE.md →</a>
           </div>
         </div>
 
         <div class="doc-panel" data-doc-panel="cli" hidden>
-          <h3>Core CLI Commands</h3>
-          <p>Docker-familiar commands extended with Shared VM management, OCI search, and MCP stdio mode.</p>
+          <h3 data-i18n="doc.cli.title">Core CLI Commands</h3>
+          <p data-i18n="doc.cli.body">Docker-familiar commands extended with Shared VM lifecycle, OCI registry search, and standard MCP stdio mode.</p>
           <div class="code-box">
             <div class="code-head">
               <span>PowerShell</span>
@@ -477,38 +503,62 @@ tinbox tui</code></pre>
         </div>
 
         <div class="doc-panel" data-doc-panel="svm" hidden>
-          <h3>Shared OpenVMM VM vs --isolate</h3>
-          <table class="doc-table">
-            <thead>
-              <tr><th>Property</th><th>Shared VM (default)</th><th>Isolated (--isolate)</th></tr>
-            </thead>
-            <tbody>
-              <tr><td>Kernel sharing</td><td>Single Linux kernel (namespaces + cgroups)</td><td>Dedicated kernel per container</td></tr>
-              <tr><td>5-container host RAM</td><td><strong>139.34 MB</strong></td><td>Multiplied per VM</td></tr>
-              <tr><td>Container↔Container</td><td>Linux <code>br0/veth</code> (<strong>12.88 GiB/s</strong> peak)</td><td>User-space mesh / AF_UNIX</td></tr>
-              <tr><td>CoW VM snapshots</td><td>Use <code>--isolate</code></td><td>Supported (WHPX &amp; OpenVMM)</td></tr>
-            </tbody>
-          </table>
+          <h3 data-i18n="doc.svm.title">Shared OpenVMM VM vs --isolate</h3>
+          <p data-i18n="doc.svm.body">Choose the persistent Shared VM for speed and low memory, or pass --isolate when you need a dedicated Linux kernel per container.</p>
+          <div class="table-wrap">
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th data-i18n="doc.svm.th1">Property</th>
+                  <th data-i18n="doc.svm.th2">Shared VM (default)</th>
+                  <th data-i18n="doc.svm.th3">Isolated (--isolate)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td data-i18n="doc.svm.r1c1">Kernel sharing</td>
+                  <td data-i18n="doc.svm.r1c2">Single Linux kernel (namespaces + cgroups)</td>
+                  <td data-i18n="doc.svm.r1c3">Dedicated kernel per container</td>
+                </tr>
+                <tr>
+                  <td data-i18n="doc.svm.r2c1">5-container host RAM</td>
+                  <td><strong>139.34 MB</strong></td>
+                  <td data-i18n="doc.svm.r2c3">Multiplied per VM</td>
+                </tr>
+                <tr>
+                  <td data-i18n="doc.svm.r3c1">Container↔Container</td>
+                  <td data-i18n="doc.svm.r3c2">Linux br0/veth (12.88 GiB/s peak)</td>
+                  <td data-i18n="doc.svm.r3c3">User-space mesh / AF_UNIX</td>
+                </tr>
+                <tr>
+                  <td data-i18n="doc.svm.r4c1">CoW VM snapshots</td>
+                  <td data-i18n="doc.svm.r4c2">Use --isolate</td>
+                  <td data-i18n="doc.svm.r4c3">Supported (WHPX &amp; OpenVMM)</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
           <div class="doc-link-row">
-            <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/docs/SHARED_VM.md" target="_blank" rel="noopener">Full docs/SHARED_VM.md →</a>
+            <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/docs/SHARED_VM.md" target="_blank" rel="noopener">docs/SHARED_VM.md →</a>
           </div>
         </div>
 
         <div class="doc-panel" data-doc-panel="reg" hidden>
-          <h3>Local Credential Storage &amp; Transparency</h3>
-          <p><code>tinbox</code> speaks directly to OCI registries over HTTPS. Credentials are saved only when you log in, inside <code>~/.tinbox/auth.json</code> (with <code>TINBOX_AUTH_FILE</code> override and read-only <code>~/.docker/config.json</code> fallback). Secrets are redacted in <code>Debug</code> output and never sent to any proxy.</p>
-          <p>Neutral color monogram badges (<code>D</code>, <code>G</code>, <code>Q</code>, <code>R</code>) are used in <code>tinbox-ui</code> to avoid redistributing third-party trademarks.</p>
+          <h3 data-i18n="doc.reg.title">Local Credential Storage &amp; Transparency</h3>
+          <p data-i18n="doc.reg.p1">tinbox connects directly to OCI registries over HTTPS. Credentials are saved only when you log in inside ~/.tinbox/auth.json (with TINBOX_AUTH_FILE override and read-only ~/.docker/config.json fallback).</p>
+          <p data-i18n="doc.reg.p2">Secrets are redacted in Debug output and never sent to any proxy. Neutral monogram badges (D, G, Q, R) avoid redistributing third-party trademarks.</p>
           <div class="doc-link-row">
-            <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/src/oci/auth.rs" target="_blank" rel="noopener">Audit src/oci/auth.rs →</a>
-            <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/docs/REGISTRY_SECURITY.md" target="_blank" rel="noopener">Full docs/REGISTRY_SECURITY.md →</a>
+            <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/src/oci/auth.rs" target="_blank" rel="noopener">src/oci/auth.rs →</a>
+            <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/docs/REGISTRY_SECURITY.md" target="_blank" rel="noopener">docs/REGISTRY_SECURITY.md →</a>
           </div>
         </div>
 
         <div class="doc-panel" data-doc-panel="lic" hidden>
-          <h3>License Boundary &amp; Code Signing</h3>
-          <p><code>tinbox</code> and <code>tinbox-ui</code> are dual-licensed under <strong>MIT OR Apache-2.0</strong> with zero GPL/AGPL crates (enforced by <code>cargo-deny</code>). External Linux guest kernels (<code>GPL-2.0-only</code>) are hosted in <code>jaon13/tinbox-kernels</code> and verified with RFC 8032 Ed25519 + SHA-256.</p>
-          <p>Free code signing provided by <a href="https://signpath.io" target="_blank" rel="noopener">SignPath.io</a>, certificate by <a href="https://signpath.org" target="_blank" rel="noopener">SignPath Foundation</a>. Committers/reviewers/approvers: <a href="https://github.com/jaon13" target="_blank" rel="noopener">jaon13</a>.</p>
+          <h3 data-i18n="doc.lic.title">License Boundary &amp; Code Signing</h3>
+          <p data-i18n="doc.lic.p1">tinbox and tinbox-ui are dual-licensed under MIT OR Apache-2.0 with zero GPL/AGPL crates (enforced by cargo-deny). External GPL-2.0-only Linux guest kernels live in jaon13/tinbox-kernels and are verified with Ed25519 + SHA-256.</p>
+          <p data-i18n="doc.lic.p2">Free code signing application submitted to SignPath Foundation. See README.md#code-signing-policy for signing roles and privacy policy.</p>
           <div class="doc-link-row">
+            <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/README.md#code-signing-policy" target="_blank" rel="noopener">Code signing policy →</a>
             <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">THIRD_PARTY_NOTICES.md →</a>
             <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/SECURITY.md" target="_blank" rel="noopener">SECURITY.md →</a>
           </div>
@@ -526,15 +576,15 @@ tinbox tui</code></pre>
         <div class="sec-grid">
           <article class="card">
             <h3 data-i18n="sec.c1.title">Direct Registry HTTPS</h3>
-            <p data-i18n="sec.c1.body">Credentials live locally in ~/.tinbox/auth.json (plus read-only ~/.docker/config.json fallback). Zero proxy servers, zero telemetry, redacted Debug output.</p>
+            <p data-i18n="sec.c1.body">Local ~/.tinbox/auth.json with read-only ~/.docker/config.json fallback. Zero proxy servers, zero telemetry, redacted logs.</p>
           </article>
           <article class="card">
             <h3 data-i18n="sec.c2.title">SignPath Code Signing</h3>
-            <p data-i18n="sec.c2.body">Free Authenticode code signing application via SignPath Foundation (committers/approvers: jaon13). Transfers data only when explicitly requested.</p>
+            <p data-i18n="sec.c2.body">Free OSS Authenticode signing via SignPath Foundation. See the code signing policy for details; zero outbound traffic without user request.</p>
           </article>
           <article class="card">
             <h3 data-i18n="sec.c3.title">External Kernel Boundary</h3>
-            <p data-i18n="sec.c3.body">tinbox and tinbox-ui are MIT OR Apache-2.0. External GPL-2.0-only Linux kernels are downloaded separately and verified with Ed25519 + SHA-256.</p>
+            <p data-i18n="sec.c3.body">MIT OR Apache-2.0 engine code. External GPL-2.0-only Linux kernels are downloaded separately and Ed25519 verified.</p>
           </article>
         </div>
       </div>
@@ -544,12 +594,13 @@ tinbox tui</code></pre>
   <footer class="site-footer">
     <div class="container footer-inner">
       <div>
-        <strong>tinbox</strong> · <span data-i18n="foot.note">MIT OR Apache-2.0 · No GPL-2.0-only Linux kernel binary is bundled in the tinbox repository.</span>
+        <strong>tinbox</strong> · <span data-i18n="foot.note">MIT OR Apache-2.0 · No GPL-2.0-only Linux kernel binary is bundled in this repository.</span>
       </div>
       <div class="footer-links">
         <a href="https://github.com/jaon13/tinbox" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://github.com/jaon13/tinbox/wiki" target="_blank" rel="noopener">Wiki</a>
+        <a href="https://crates.io/crates/tinbox" target="_blank" rel="noopener">crates.io</a>
         <a href="https://github.com/jaon13/tinbox/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
-        <a href="https://github.com/jaon13/tinbox/blob/main/docs/MCP.md" target="_blank" rel="noopener">MCP Docs</a>
         <a href="https://github.com/jaon13/tinbox/blob/main/SECURITY.md" target="_blank" rel="noopener">Security</a>
         <a href="https://github.com/jaon13/tinbox/issues" target="_blank" rel="noopener">Issues</a>
       </div>
