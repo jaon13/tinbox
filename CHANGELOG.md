@@ -2,6 +2,24 @@
 
 All notable changes to `tinbox` and `tinbox-ui` are documented in this file.
 
+## [0.4.0] - 2026-12-31
+
+### Added
+- **Optional-Privilege CUDA GPU-PV Runtime (`--gpu` / `--gpus all`, `src/gpu/`)**: Persistent Windows HCS UtilityVM (`computecore.dll`) managed by the optional SID-secured `TinboxGpuBroker` Windows service (`\\.\pipe\tinbox_gpu_broker`), exposing `/dev/dxg`, `/usr/lib/wsl/lib` (+ packaged WSL overlay), and `/usr/lib/wsl/drivers` inside containers with `-v` Plan9 bind mounts and `-p` `AF_HYPERV` port forwarding.
+- **High-Speed HCS SCSI VHDX Named Volumes (`src/gpu/vhdx.rs`, `crates/tinbox-guestd/src/scsi_fs.rs`)**: Unprivileged `virtdisk.dll` dynamic 256 GiB `.vhdx` creation and hot-attach (up to 64 LUNs) with pure-Rust sparse `flex_bg` ext2 formatting and persistent `ext4` mounting (live-verified `1.8 GB/s` `fsync` write throughput).
+- **Outbound HNS NAT/ICS Networking + Pure-Rust DHCPv4 Client (`src/gpu/hcn.rs`, `crates/tinbox-guestd/src/dhcp.rs`)**: Automatic Windows HCN endpoint creation and hot-attach via `HcsModifyComputeSystem`, deterministic FNV-1a hash-derived fallback IP on `Default Switch` (`ICS`), RFC 2131 DHCPv4 DORA lease acquisition in `tinbox-guestd` with automatic static cmdline fallback, and direct `eth0` fallback when legacy `iptable_nat` is absent.
+- **Signed GPU-PV Kernel Fetch & Memory Scaling (`src/kernel/gpu_fetch.rs`, `src/cli/gpu.rs`, `src/cli/kernel.rs`)**: `tinbox gpu fetch-kernel` and `tinbox kernel fetch --profile gpu|gpu-x64|gpu-arm64` downloading Ed25519 + SHA-256 verified `dxgkrnl` + built-in `EROFS` kernels from `jaon13/tinbox-kernels`, plus automatic idle GPU VM memory resize up to 256 GiB unified memory (dynamic 64-bit High MMIO window).
+- **Windows ARM64 / RTX Spark PC Preview (`src/gpu/hcs_schema.rs`, `src/gpu/broker.rs`, `src/cli/run.rs`)**: ARM64 UEFI `VmbFs` staged boot directory (`<cache_dir>\gpu_vm_boot\`), dual-arch OCI `linux/arm64` EROFS cache separation (`__arm64`), automatic HCS UtilityVM fallback for non-`--gpu` containers on `aarch64` when `openvmm.exe` is absent, and `windows-11-arm` CI packaging.
+- **TinPack Installer CI Integration (`.github/workflows/release.yml`, `packaging/tinpack/tinpack.toml`)**: Builds `tinbox-<tag>-x86_64-pc-windows-msvc-tinpack-setup.exe` alongside the Inno Setup installer and appends its SHA-256 to `SHA256SUMS`.
+
+### Fixed
+- **Named Pipe Zero-Instance Race (`src/gpu/broker.rs`)**: Pre-creates the next listening `NamedPipeServer` instance before handling the current request with client retry on transient `ERROR_FILE_NOT_FOUND` (2).
+
+## [0.3.2] - 2026-12-30
+
+### Added
+- Brand Open Tin Box icons (`assets/icons/tinbox.ico`, GUI icons), 1280×640 Open Graph social preview banner, inline click-to-play EN/KO YouTube launch demo player on GitHub Pages (`site/`) and `README.md`, and initial TinPack installer manifest (`packaging/tinpack/tinpack.toml`).
+
 ## [0.3.1] - 2026-12-30
 
 ### Fixed
