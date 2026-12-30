@@ -17,6 +17,9 @@
       "hero.cta_mcp": "MCP Setup",
       "hero.cta_wiki": "Wiki",
       "hero.cta_video": "▶ Watch Demo (24s)",
+      "demo.kicker": "24s Launch Teaser",
+      "demo.title": "See tinbox in Action",
+      "demo.play_aria": "Play 24-second tinbox demo video",
       "stat.1": "br0/veth Peak (64 MiB)",
       "stat.2": "Host RAM · 5 Containers",
       "stat.3": "Standard MCP + 4 Prompts",
@@ -142,6 +145,9 @@
       "hero.cta_mcp": "MCP 설정",
       "hero.cta_wiki": "위키",
       "hero.cta_video": "▶ 24초 데모 영상",
+      "demo.kicker": "24초 런칭 데모",
+      "demo.title": "24초 만에 보는 tinbox",
+      "demo.play_aria": "24초 tinbox 데모 영상 재생",
       "stat.1": "br0/veth 최고 (64 MiB)",
       "stat.2": "5컨테이너 총 호스트 RAM",
       "stat.3": "표준 MCP 도구 + 프롬프트 4개",
@@ -379,6 +385,47 @@ args = ["mcp", "--engine-root", "C:\\\\path\\\\to\\\\tinbox"]`
   let activeMcp = "antigravity";
   let activeDoc = "quick";
   let activeInstall = "exe";
+  const VIDEO_IDS = { en: "TbDliL_o-EI", ko: "eE0p6ove6t8" };
+  let demoPlaying = false;
+
+  function resetDemoFacade() {
+    const facade = document.getElementById("demo-facade");
+    const stage = document.getElementById("demo-stage");
+    const thumb = document.getElementById("demo-thumb");
+    if (thumb) {
+      thumb.src = `assets/thumb-${lang}.png`;
+      thumb.alt = lang === "ko"
+        ? "tinbox v0.3.2 24초 데모 영상 썸네일"
+        : "tinbox v0.3.2 launch demo thumbnail";
+    }
+    if (facade) {
+      facade.setAttribute("aria-label", t("demo.play_aria"));
+      facade.hidden = false;
+    }
+    if (stage) {
+      stage.innerHTML = "";
+      stage.hidden = true;
+    }
+    demoPlaying = false;
+  }
+
+  function playDemo() {
+    const facade = document.getElementById("demo-facade");
+    const stage = document.getElementById("demo-stage");
+    if (!stage) return;
+    const vid = VIDEO_IDS[lang] || VIDEO_IDS.en;
+    const iframe = document.createElement("iframe");
+    iframe.src = `https://www.youtube-nocookie.com/embed/${vid}?autoplay=1&rel=0&modestbranding=1`;
+    iframe.title = lang === "ko" ? "tinbox 데모 영상" : "tinbox launch demo";
+    iframe.allow = "accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share";
+    iframe.referrerPolicy = "strict-origin-when-cross-origin";
+    iframe.allowFullscreen = true;
+    stage.innerHTML = "";
+    stage.appendChild(iframe);
+    if (facade) facade.hidden = true;
+    stage.hidden = false;
+    demoPlaying = true;
+  }
 
   function t(key) {
     return (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
@@ -418,12 +465,11 @@ args = ["mcp", "--engine-root", "C:\\\\path\\\\to\\\\tinbox"]`
     document.querySelectorAll("[data-wiki-link]").forEach((a) => {
       a.setAttribute("href", wikiUrl);
     });
-    const videoUrl = lang === "ko"
-      ? "https://youtu.be/eE0p6ove6t8"
-      : "https://youtu.be/TbDliL_o-EI";
-    document.querySelectorAll("[data-video-link]").forEach((a) => {
-      a.setAttribute("href", videoUrl);
-    });
+    if (demoPlaying) {
+      playDemo();
+    } else {
+      resetDemoFacade();
+    }
     updateGalleryImage();
     updateInstallBox();
     localStorage.setItem("tinbox_site_lang", lang);
@@ -540,6 +586,18 @@ args = ["mcp", "--engine-root", "C:\\\\path\\\\to\\\\tinbox"]`
     document.querySelectorAll("[data-install-tab]").forEach((b) => {
       b.addEventListener("click", () => selectInstall(b.dataset.installTab));
     });
+    const demoFacade = document.getElementById("demo-facade");
+    if (demoFacade) {
+      demoFacade.addEventListener("click", playDemo);
+    }
+    const heroDemoBtn = document.getElementById("hero-demo-btn");
+    if (heroDemoBtn) {
+      heroDemoBtn.addEventListener("click", () => {
+        const sec = document.getElementById("demo");
+        if (sec) sec.scrollIntoView({ behavior: "smooth", block: "center" });
+        playDemo();
+      });
+    }
     bindCopyButtons();
     selectShot(activeShot);
     selectMcp(activeMcp);

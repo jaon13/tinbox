@@ -88,7 +88,7 @@
           <a class="btn" href="https://github.com/jaon13/tinbox/releases/latest" target="_blank" rel="noopener" data-i18n="hero.cta_rel">Download v0.3.2</a>
           <a class="btn" href="#mcp" data-i18n="hero.cta_mcp">MCP Setup</a>
           <a class="btn" href="https://github.com/jaon13/tinbox/wiki" target="_blank" rel="noopener" data-i18n="hero.cta_wiki" data-wiki-link>Wiki</a>
-          <a class="btn" href="https://youtu.be/TbDliL_o-EI" target="_blank" rel="noopener" data-i18n="hero.cta_video" data-video-link>▶ Watch Demo (24s)</a>
+          <button type="button" class="btn" id="hero-demo-btn" data-i18n="hero.cta_video">▶ Watch Demo (24s)</button>
         </div>
 
         <div class="stat-row">
@@ -117,6 +117,27 @@
             <span>en · dark / light</span>
           </div>
           <img id="hero-shot" src="assets/screenshots/dark/gui_images.png" alt="tinbox-ui Desktop GUI" />
+        </div>
+      </div>
+    </section>
+
+    <!-- 24s Demo Video (Click-to-Play Facade) -->
+    <section id="demo" class="section">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-kicker" data-i18n="demo.kicker">24s Launch Teaser</div>
+          <h2 data-i18n="demo.title">See tinbox in Action</h2>
+        </div>
+        <div class="video-shell" id="demo-shell">
+          <button type="button" class="video-facade" id="demo-facade" aria-label="Play 24-second tinbox demo video">
+            <img id="demo-thumb" src="assets/thumb-en.png" alt="tinbox v0.3.2 launch demo thumbnail" />
+            <span class="video-play-btn" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor">
+                <path d="M8 5.5v13l10.5-6.5L8 5.5z" />
+              </svg>
+            </span>
+          </button>
+          <div class="video-stage" id="demo-stage" hidden></div>
         </div>
       </div>
     </section>
