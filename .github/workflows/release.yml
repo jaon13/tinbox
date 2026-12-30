@@ -84,7 +84,7 @@ jobs:
 
       - name: Compile static tinbox-guestd ARM64 (Rust musl)
         env:
-          RUSTFLAGS: "-C target-feature=+crt-static -C linker-flavor=ld.lld"
+          RUSTFLAGS: "-C target-feature=+crt-static -C linker=rust-lld -C linker-flavor=ld.lld"
         run: |
           set -euo pipefail
           cargo build --release --manifest-path crates/tinbox-guestd/Cargo.toml --target aarch64-unknown-linux-musl
