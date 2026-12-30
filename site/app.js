@@ -13,7 +13,7 @@
       "hero.title": "Native Windows MicroVM Container Engine",
       "hero.sub": "Persistent Shared OpenVMM VM (12.88 GiB/s br0/veth, 139 MB for 5 containers), standard MCP server, and native Rust desktop UI.",
       "hero.cta_quick": "Quickstart",
-      "hero.cta_rel": "Download v0.3.1",
+      "hero.cta_rel": "Download v0.3.2",
       "hero.cta_mcp": "MCP Setup",
       "hero.cta_wiki": "Wiki",
       "stat.1": "br0/veth Peak (64 MiB)",
@@ -137,7 +137,7 @@
       "hero.title": "네이티브 Windows MicroVM 컨테이너 엔진",
       "hero.sub": "상주형 Shared OpenVMM VM(br0/veth 12.88 GiB/s · 5컨테이너 139 MB)에 표준 MCP 서버와 네이티브 Rust GUI를 통합했습니다.",
       "hero.cta_quick": "빠른 시작",
-      "hero.cta_rel": "v0.3.1 다운로드",
+      "hero.cta_rel": "v0.3.2 다운로드",
       "hero.cta_mcp": "MCP 설정",
       "hero.cta_wiki": "위키",
       "stat.1": "br0/veth 최고 (64 MiB)",
@@ -258,7 +258,7 @@
       labelKo: "Windows 인스톨러 · Inno Setup 6 (UAC · VC++ 런타임 불필요)",
       noteEn: "Per-user install by default with optional Add to PATH and Desktop shortcut.",
       noteKo: "기본 사용자별 설치(관리자 권한 불필요), PATH 자동 등록 및 바로가기 선택을 지원합니다.",
-      code: `# 1. Download & run tinbox-v0.3.1-x86_64-pc-windows-msvc-setup.exe
+      code: `# 1. Download & run tinbox-v0.3.2-x86_64-pc-windows-msvc-setup.exe
 #    https://github.com/jaon13/tinbox/releases/latest
 # 2. Fetch external signed Linux kernels (kernels-v6.12.123-r2)
 powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\\Programs\\Tinbox\\scripts\\setup-runtime.ps1"
@@ -266,8 +266,8 @@ powershell -ExecutionPolicy Bypass -File "$env:LOCALAPPDATA\\Programs\\Tinbox\\s
 tinbox run --rm alpine:latest -- echo "hello from tinbox"`
     },
     winget: {
-      labelEn: "WinGet (pending merge of PR #519958 · 10/10 checks passed)",
-      labelKo: "WinGet (PR #519958 10/10 통과 · 모더레이터 머지 대기 중)",
+      labelEn: "WinGet (pending merge of PR #519958 · 11/11 checks passed)",
+      labelKo: "WinGet (PR #519958 11/11 통과 · 모더레이터 머지 대기 중)",
       noteEn: "Once microsoft/winget-pkgs#519958 is merged, install and upgrade with one command.",
       noteKo: "microsoft/winget-pkgs#519958 머지 직후부터 아래 한 줄로 설치·업데이트할 수 있습니다.",
       code: `winget install jaon13.tinbox
@@ -289,7 +289,7 @@ tinbox run --rm alpine:latest -- echo "hello from tinbox"`
       labelKo: "포터블 ZIP · 원하는 폴더에 압축 해제",
       noteEn: "Includes tinbox.exe, tinbox-ui.exe, guest musl binaries, SKILL.md, and setup-runtime.ps1.",
       noteKo: "tinbox.exe, tinbox-ui.exe, 게스트 musl 바이너리, SKILL.md, setup-runtime.ps1가 포함됩니다.",
-      code: `# Extract tinbox-v0.3.1-x86_64-pc-windows-msvc.zip to C:\\Tools\\tinbox
+      code: `# Extract tinbox-v0.3.2-x86_64-pc-windows-msvc.zip to C:\\Tools\\tinbox
 cd C:\\Tools\\tinbox
 powershell -ExecutionPolicy Bypass -File .\\scripts\\setup-runtime.ps1
 .\\tinbox.exe run --rm alpine:latest -- echo "hello from tinbox"
@@ -409,6 +409,12 @@ args = ["mcp", "--engine-root", "C:\\\\path\\\\to\\\\tinbox"]`
     document.querySelectorAll("[data-shot-tab]").forEach((btnEl) => {
       const s = GALLERY_SHOTS.find((item) => item.id === btnEl.dataset.shotTab);
       if (s) btnEl.textContent = t(s.tabKey);
+    });
+    const wikiUrl = lang === "ko"
+      ? "https://github.com/jaon13/tinbox/wiki/Home-ko"
+      : "https://github.com/jaon13/tinbox/wiki";
+    document.querySelectorAll("[data-wiki-link]").forEach((a) => {
+      a.setAttribute("href", wikiUrl);
     });
     updateGalleryImage();
     updateInstallBox();

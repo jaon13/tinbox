@@ -1,11 +1,11 @@
 #ifndef MyAppTag
-  #define MyAppTag "v0.3.1"
+  #define MyAppTag "v0.3.2"
 #endif
 #ifndef MyAppVersion
-  #define MyAppVersion "0.3.1"
+  #define MyAppVersion "0.3.2"
 #endif
 #ifndef StageDir
-  #define StageDir "..\..\dist\tinbox-v0.3.1-x86_64-pc-windows-msvc"
+  #define StageDir "..\..\dist\tinbox-v0.3.2-x86_64-pc-windows-msvc"
 #endif
 #ifndef OutDir
   #define OutDir "..\..\dist"

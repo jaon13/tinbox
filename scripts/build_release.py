@@ -194,7 +194,7 @@ def build_package(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Package tinbox Windows portable release ZIP & optional installer.")
-    parser.add_argument("--version", default="v0.3.1", help="Release tag/version (e.g. v0.3.1)")
+    parser.add_argument("--version", default="v0.3.2", help="Release tag/version (e.g. v0.3.2)")
     parser.add_argument("--skip-build", action="store_true", help="Skip cargo build --release --workspace")
     parser.add_argument("--installer", action="store_true", help="Also build Inno Setup 6 setup.exe installer")
     parser.add_argument("--iscc", default="", help="Optional explicit path to ISCC.exe")

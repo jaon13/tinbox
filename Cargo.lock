@@ -2521,7 +2521,7 @@ dependencies = [
 
 [[package]]
 name = "tinbox"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "crossterm",
  "flate2",
@@ -2546,7 +2546,7 @@ dependencies = [
 
 [[package]]
 name = "tinbox-ui"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "eframe",
  "png",
