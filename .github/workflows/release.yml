@@ -390,5 +390,5 @@ jobs:
         with:
           identifier: jaon13.tinbox
           release-tag: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
-          installers-regex: '-setup\.exe$'
+          installers-regex: 'msvc-setup\.exe$'
           token: ${{ secrets.WINGET_TOKEN }}
