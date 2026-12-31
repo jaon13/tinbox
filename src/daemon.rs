@@ -8,7 +8,9 @@ use std::time::{Duration, Instant};
 
 use crate::container::{is_pid_alive, start_existing_container, stop_container, ContainerStore};
 use crate::docker_api::DockerApiServer;
+use crate::proxy::ProxyServer;
 use crate::restart::RestartWatchdog;
+use crate::settings::load_settings;
 use crate::win_pipe::{DEFAULT_TINBOX_PIPE, DOCKER_COMPAT_PIPE};
 
 static CTRL_C_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -161,8 +163,25 @@ pub fn run_daemon_cli(engine_root: &Path, args: &[String]) -> ExitCode {
         None
     };
 
+    let settings = load_settings(engine_root);
+    let mut proxy_srv = if settings.proxy.enabled {
+        match ProxyServer::start(
+            engine_root.to_path_buf(),
+            settings.proxy.http_port,
+            settings.proxy.domain_suffix.clone(),
+        ) {
+            Ok(srv) => Some(srv),
+            Err(err) => {
+                eprintln!("Warning: failed to start local reverse proxy: {err}");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
     println!(
-        "tinbox daemon running (api={}, docker_compat={}, watchdog={})",
+        "tinbox daemon running (api={}, docker_compat={}, watchdog={}, proxy={})",
         primary_api
             .as_ref()
             .map_or("disabled", DockerApiServer::pipe_path),
@@ -173,7 +192,10 @@ pub fn run_daemon_cli(engine_root: &Path, args: &[String]) -> ExitCode {
             "active"
         } else {
             "disabled"
-        }
+        },
+        proxy_srv
+            .as_ref()
+            .map_or_else(|| "disabled".to_owned(), |s| s.local_addr().to_string())
     );
 
     let deadline = parsed
@@ -184,6 +206,10 @@ pub fn run_daemon_cli(engine_root: &Path, args: &[String]) -> ExitCode {
             break;
         }
         thread::sleep(Duration::from_millis(50));
+    }
+
+    if let Some(mut px) = proxy_srv.take() {
+        px.stop();
     }
 
     if let Some(mut c) = compat_api.take() {

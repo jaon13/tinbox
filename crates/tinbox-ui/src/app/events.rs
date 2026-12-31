@@ -33,6 +33,22 @@ impl WhpxGuiApp {
     }
 
     pub(super) fn poll_worker_events(&mut self) {
+        let (gpu_toasts, gpu_refresh) = crate::ops_gpu::lock_gpu_ui().drain_events();
+        for (text, is_error) in gpu_toasts {
+            self.set_toast(text, is_error);
+        }
+        if gpu_refresh {
+            self.trigger_poll_gpu();
+            self.trigger_poll_shared_vm();
+        }
+        let (storage_toasts, storage_refresh) =
+            crate::ops_storage::lock_storage_ui().drain_events();
+        for (text, is_error) in storage_toasts {
+            self.set_toast(text, is_error);
+        }
+        if storage_refresh {
+            self.trigger_poll_storage();
+        }
         for ev in self.worker.drain_events() {
             match ev {
                 WorkerEvent::Toast {

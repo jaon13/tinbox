@@ -7,8 +7,11 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::oci::base64::{decode_standard, encode_standard};
+use crate::oci::base64::encode_standard;
 use crate::oci::pull::{authed_get_with_cred, build_http_agent, AuthGetError};
+
+#[path = "dpapi.rs"]
+mod dpapi;
 
 const DOCKER_HUB_REGISTRY: &str = "registry-1.docker.io";
 
@@ -94,7 +97,7 @@ fn docker_config_path() -> Option<PathBuf> {
 }
 
 fn decode_auth_field(encoded: &str) -> Option<RegistryCredential> {
-    let bytes = decode_standard(encoded).ok()?;
+    let bytes = dpapi::unprotect_auth_secret(encoded)?;
     let decoded = String::from_utf8(bytes).ok()?;
     let (username, secret) = decoded.split_once(':')?;
     if username.is_empty() {
@@ -223,7 +226,7 @@ pub fn save_login(registry: &str, username: &str, secret: &str) -> Result<PathBu
     let target = canonical_registry(registry);
     let mut cfg = load_auth_file_strict(&path)?;
     cfg.auths.retain(|k, _| canonical_registry(k) != target);
-    let encoded = encode_standard(format!("{username}:{secret}").as_bytes());
+    let encoded = dpapi::protect_auth_secret(format!("{username}:{secret}").as_bytes())?;
     cfg.auths.insert(
         target,
         AuthEntryRaw {
@@ -365,6 +368,12 @@ mod tests {
 
         let saved_path = save_login("docker.io", "tester", "s3cr3t").unwrap();
         assert_eq!(saved_path, auth_file);
+        #[cfg(windows)]
+        {
+            let raw = fs::read_to_string(&auth_file).unwrap();
+            assert!(raw.contains(dpapi::DPAPI_PREFIX));
+            assert!(!raw.contains("s3cr3t"));
+        }
         let found = lookup_credential("index.docker.io").unwrap();
         assert_eq!(found.username, "tester");
         assert_eq!(found.secret, "s3cr3t");

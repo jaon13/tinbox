@@ -3,30 +3,26 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::container::{
-    remove_container, start_detached_container, stop_container, stream_container_logs,
-    ContainerMeta, ContainerStore, DetachedLaunchSpec, StoredPortForward,
+    remove_container, stop_container, stream_container_logs, ContainerMeta, ContainerStore,
 };
-use crate::kernel::resolve_kernel_path;
 use crate::oci::store::ImageStore;
 use crate::settings::load_settings;
 use crate::shared_vm::client::SharedVmClient;
-use crate::virtio::fs::FsCacheMode;
-use crate::vmm::openvmm_backend::resolve_openvmm_bin;
-use crate::vmm::runner::FsMountConfig;
 use crate::vmm::VmmBackend;
-use crate::volume::{BlockVolumeMount, VolumeStore};
+use crate::volume::VolumeStore;
 
 use super::compose_shared;
-use super::mesh::{
-    build_service_mesh_view, build_stack_mesh_plan, topo_sort_services, wait_for_dependency_ready,
-};
+use super::health::{wait_for_service_healthy, DependsOnCondition, HealthTarget, HealthcheckTest};
+use super::mesh::{build_stack_mesh_plan, topo_sort_services};
 use super::parser::parse_compose_yaml;
-use super::types::{
-    sanitize_project_name, ComposePsEntry, StackServiceState, StackState, StackStore,
+use super::types::{ComposePsEntry, ComposeUpOptions, StackServiceState, StackState, StackStore};
+use super::up_helpers::{
+    ensure_compose_volumes, filter_services_by_profiles, launch_isolated_service,
+    prepare_service_for_up, rollback_launched,
 };
 
 fn now_unix_ms() -> u64 {
@@ -42,17 +38,49 @@ pub fn compose_up(
     compose_file: &Path,
     project: &str,
 ) -> Result<StackState, String> {
+    compose_up_with_options(
+        engine_root,
+        compose_file,
+        project,
+        &ComposeUpOptions::default(),
+    )
+}
+
+/// Launches services defined in `compose_file` honoring profile filters, top-level volumes,
+/// `build:`, `env_file:`, and `healthcheck:` + `depends_on.condition: service_healthy`.
+pub fn compose_up_with_options(
+    engine_root: &Path,
+    compose_file: &Path,
+    project: &str,
+    opts: &ComposeUpOptions,
+) -> Result<StackState, String> {
     let text = fs::read_to_string(compose_file)
         .map_err(|e| format!("Failed reading '{}': {e}", compose_file.display()))?;
     let base_dir = compose_file.parent().unwrap_or_else(|| Path::new("."));
     let parsed = parse_compose_yaml(&text, base_dir)?;
-    let ordered_names = topo_sort_services(&parsed.services)?;
-    let mesh_plans = build_stack_mesh_plan(&ordered_names, &parsed.services)?;
+    let selected_services = filter_services_by_profiles(&parsed.services, &opts.profiles);
+    if selected_services.is_empty() {
+        return Err(format!(
+            "No services in '{}' matched active profile(s): {}",
+            compose_file.display(),
+            opts.profiles.join(", ")
+        ));
+    }
+    let ordered_names = topo_sort_services(&selected_services)?;
+    let mesh_plans = build_stack_mesh_plan(&ordered_names, &selected_services)?;
 
-    let depended_upon: HashSet<&str> = parsed
-        .services
+    let depended_upon: HashSet<&str> = selected_services
         .values()
         .flat_map(|s| s.depends_on.iter().map(String::as_str))
+        .collect();
+    let healthy_deps: HashSet<&str> = selected_services
+        .values()
+        .flat_map(|s| {
+            s.depends_on.iter().filter_map(|dep| {
+                (s.depends_on_condition(dep) == DependsOnCondition::ServiceHealthy)
+                    .then_some(dep.as_str())
+            })
+        })
         .collect();
 
     let img_store = ImageStore::new(engine_root.join(".cache"));
@@ -62,10 +90,12 @@ pub fn compose_up(
     let settings = load_settings(engine_root);
     let multi_service = ordered_names.len() > 1;
 
+    ensure_compose_volumes(&vol_store, &parsed.volumes)?;
+
     let resolved_backends: Vec<compose_shared::ComposeBackend> = ordered_names
         .iter()
         .map(|name| {
-            compose_shared::resolve_service_backend(&settings.shared_vm, &parsed.services[name])
+            compose_shared::resolve_service_backend(&settings.shared_vm, &selected_services[name])
         })
         .collect();
     if resolved_backends.contains(&compose_shared::ComposeBackend::Shared) {
@@ -75,184 +105,108 @@ pub fn compose_up(
     let mut launched: Vec<StackServiceState> = Vec::new();
     let mut shared_dns_entries: Vec<(String, String)> = Vec::new();
     for (idx, svc_name) in ordered_names.iter().enumerate() {
-        let svc = &parsed.services[svc_name];
-        let plan = &mesh_plans[idx];
-        let rec = match img_store.find_image(&svc.image)? {
-            Some(r) if Path::new(&r.erofs_path).is_file() => r,
-            _ => {
-                eprintln!(
-                    "Unable to find image '{}' for service '{svc_name}' locally; pulling from OCI registry...",
-                    svc.image
-                );
-                crate::oci::ensure::ensure_image_erofs(engine_root, &svc.image, false)?.record
+        let raw_svc = &selected_services[svc_name];
+        let build_backend = match resolved_backends[idx] {
+            compose_shared::ComposeBackend::Isolated(b) => b,
+            _ => VmmBackend::Whpx,
+        };
+        let (svc, rec) = match prepare_service_for_up(
+            engine_root,
+            &img_store,
+            project,
+            raw_svc,
+            build_backend,
+        ) {
+            Ok(pair) => pair,
+            Err(err) => {
+                rollback_launched(&launched, &ctr_store);
+                return Err(err);
             }
         };
+        let active_hc = raw_svc.healthcheck.as_ref().filter(|hc| {
+            hc.test != HealthcheckTest::None && healthy_deps.contains(svc_name.as_str())
+        });
 
-        let backend = match resolved_backends[idx] {
+        let svc_state = match resolved_backends[idx] {
             compose_shared::ComposeBackend::Shared => {
                 match compose_shared::launch_shared_service(
                     engine_root,
                     base_dir,
                     &vol_store,
                     project,
-                    svc,
+                    &svc,
                     &rec,
                 ) {
-                    Ok((svc_state, dns_rows)) => {
-                        if depended_upon.contains(svc_name.as_str()) {
+                    Ok((state, dns_rows)) => {
+                        if let Some(hc) = active_hc {
+                            let target = HealthTarget::Shared {
+                                container_id: &state.container_id,
+                            };
+                            if let Err(err) = wait_for_service_healthy(svc_name, target, hc) {
+                                launched.push(state);
+                                rollback_launched(&launched, &ctr_store);
+                                return Err(err);
+                            }
+                        } else if depended_upon.contains(svc_name.as_str()) {
                             compose_shared::wait_for_shared_dep_ready(
-                                &svc_state.container_id,
-                                &svc_state.ports,
+                                &state.container_id,
+                                &state.ports,
                             );
                         }
                         shared_dns_entries.extend(dns_rows);
-                        launched.push(svc_state);
-                        continue;
+                        state
                     }
                     Err(err) => {
-                        for prev in launched.iter().rev() {
-                            if prev.backend == compose_shared::SHARED_BACKEND_NAME {
-                                compose_shared::stop_and_remove_shared_service(prev);
-                            } else if let Err(rm_err) =
-                                remove_container(&ctr_store, &prev.container_id, true)
-                            {
-                                eprintln!(
-                                    "Warning: compose rollback failed for {}: {rm_err}",
-                                    prev.container_id
-                                );
-                            }
-                        }
+                        rollback_launched(&launched, &ctr_store);
                         return Err(err);
                     }
                 }
             }
-            compose_shared::ComposeBackend::Isolated(b) => b,
-        };
-
-        let cpus = svc.cpus.unwrap_or(1);
-        let memory_mib = svc.memory_mib.unwrap_or(256);
-
-        let kernel = resolve_kernel_path(engine_root, backend, None)?;
-        let openvmm_bin = if backend == VmmBackend::OpenVmm {
-            Some(resolve_openvmm_bin(engine_root, None)?)
-        } else {
-            None
-        };
-
-        let container_name = sanitize_project_name(&format!("{project}-{svc_name}"));
-        let mut fs_mounts: Vec<FsMountConfig> = Vec::new();
-        let mut block_volumes: Vec<BlockVolumeMount> = Vec::new();
-        for (h, g) in &svc.volumes {
-            let h_str = h.to_string_lossy();
-            if VolumeStore::is_named_volume_token(&h_str) {
-                if let Some(vol) = vol_store.find(&h_str)? {
-                    block_volumes.push(BlockVolumeMount {
-                        volume_name: vol.name,
-                        image_path: PathBuf::from(vol.path),
-                        guest_dir: g.clone(),
-                    });
-                    continue;
-                }
-            }
-            let host_dir = if h.is_absolute() {
-                h.clone()
-            } else {
-                base_dir.join(h)
-            };
-            fs_mounts.push(FsMountConfig {
-                host_dir,
-                guest_dir: g.clone(),
-                tag: "hostshare".to_owned(),
-                cache_mode: FsCacheMode::Auto,
-            });
-        }
-
-        let (mesh_hosts, mesh_tcp_routes) = if multi_service || !plan.all_service_ports.is_empty() {
-            build_service_mesh_view(project, idx, backend, &mesh_plans)
-        } else {
-            (Vec::new(), Vec::new())
-        };
-        let enable_net = svc.enable_net
-            || (backend == VmmBackend::Whpx && !mesh_tcp_routes.is_empty())
-            || (backend == VmmBackend::OpenVmm
-                && (!svc.ports.is_empty() || !plan.mesh_port_forwards.is_empty()));
-
-        let spec = DetachedLaunchSpec {
-            name: Some(container_name.clone()),
-            image: svc.image.clone(),
-            backend,
-            cpus,
-            memory_mib,
-            port_forwards: svc.ports.clone(),
-            mesh_port_forwards: plan.mesh_port_forwards.clone(),
-            mesh_hosts,
-            mesh_tcp_routes,
-            fs_mounts,
-            block_volumes,
-            env: svc.environment.clone(),
-            workdir: svc.working_dir.clone(),
-            user: None,
-            auto_remove: false,
-            enable_net,
-            cmd: svc.command.clone(),
-            kernel_path: kernel.path,
-            erofs_path: PathBuf::from(&rec.erofs_path),
-            openvmm_bin,
-            timeout_ms: 0,
-            restart_policy: svc.restart.clone(),
-        };
-
-        let meta = match start_detached_container(&ctr_store, spec) {
-            Ok(m) => m,
-            Err(err) => {
-                // Roll back already-started services in reverse launch order on failure.
-                for prev in launched.iter().rev() {
-                    if prev.backend == compose_shared::SHARED_BACKEND_NAME {
-                        compose_shared::stop_and_remove_shared_service(prev);
-                    } else if let Err(rm_err) =
-                        remove_container(&ctr_store, &prev.container_id, true)
-                    {
-                        eprintln!(
-                            "Warning: compose rollback failed for {}: {rm_err}",
-                            prev.container_id
-                        );
+            compose_shared::ComposeBackend::Gpu => {
+                match compose_shared::launch_gpu_service(engine_root, base_dir, project, &svc) {
+                    Ok(state) => {
+                        if let Some(hc) = active_hc {
+                            let target = HealthTarget::Gpu {
+                                container_id: &state.container_id,
+                            };
+                            if let Err(err) = wait_for_service_healthy(svc_name, target, hc) {
+                                launched.push(state);
+                                rollback_launched(&launched, &ctr_store);
+                                return Err(err);
+                            }
+                        }
+                        state
+                    }
+                    Err(err) => {
+                        rollback_launched(&launched, &ctr_store);
+                        return Err(err);
                     }
                 }
-                return Err(format!(
-                    "Failed starting compose service '{svc_name}': {err}"
-                ));
             }
+            compose_shared::ComposeBackend::Isolated(backend) => match launch_isolated_service(
+                engine_root,
+                base_dir,
+                &ctr_store,
+                &vol_store,
+                project,
+                idx,
+                svc_name,
+                &svc,
+                &rec,
+                backend,
+                &mesh_plans,
+                multi_service,
+                depended_upon.contains(svc_name.as_str()),
+                active_hc,
+            ) {
+                Ok(state) => state,
+                Err(err) => {
+                    rollback_launched(&launched, &ctr_store);
+                    return Err(err);
+                }
+            },
         };
-
-        if depended_upon.contains(svc_name.as_str()) {
-            wait_for_dependency_ready(&ctr_store, &meta, &plan.all_service_ports);
-        }
-
-        let virtual_ip = match backend {
-            VmmBackend::Whpx => plan.whpx_vip.to_string(),
-            VmmBackend::OpenVmm => plan.openvmm_vip.to_string(),
-        };
-        let mesh_ports = plan
-            .all_service_ports
-            .iter()
-            .map(|&(guest_port, host_port)| StoredPortForward {
-                host_port,
-                guest_port,
-            })
-            .collect();
-
-        launched.push(StackServiceState {
-            service: svc_name.clone(),
-            container_id: meta.id,
-            container_name: meta.name,
-            image: meta.image,
-            backend: meta.backend,
-            ports: meta.port_forwards,
-            expose: svc.expose.clone(),
-            depends_on: svc.depends_on.clone(),
-            virtual_ip: Some(virtual_ip),
-            mesh_ports,
-        });
+        launched.push(svc_state);
     }
 
     if !shared_dns_entries.is_empty() {
@@ -281,6 +235,10 @@ pub fn compose_down(engine_root: &Path, project: &str) -> Result<StackState, Str
     for svc in state.services.iter().rev() {
         if svc.backend == compose_shared::SHARED_BACKEND_NAME {
             compose_shared::stop_and_remove_shared_service(svc);
+            continue;
+        }
+        if svc.backend == compose_shared::GPU_BACKEND_NAME {
+            compose_shared::stop_and_remove_gpu_service(svc);
             continue;
         }
         if ctr_store.resolve(&svc.container_id).is_ok() {
@@ -317,11 +275,22 @@ pub fn compose_ps(engine_root: &Path, project: &str) -> Result<Vec<ComposePsEntr
     } else {
         None
     };
+    let needs_gpu = state
+        .services
+        .iter()
+        .any(|s| s.backend == compose_shared::GPU_BACKEND_NAME);
+    let gpu_list = if needs_gpu {
+        compose_shared::list_gpu_containers()
+    } else {
+        None
+    };
 
     let mut entries = Vec::with_capacity(state.services.len());
     for svc in &state.services {
         let (status, pid) = if svc.backend == compose_shared::SHARED_BACKEND_NAME {
             compose_shared::ps_shared_status(shared_list.as_deref(), &svc.container_id)
+        } else if svc.backend == compose_shared::GPU_BACKEND_NAME {
+            compose_shared::ps_shared_status(gpu_list.as_deref(), &svc.container_id)
         } else {
             let found = all.iter().find(|m| m.id == svc.container_id);
             match found {
@@ -376,12 +345,19 @@ pub fn compose_logs<W: Write>(
         if targets[0].backend == compose_shared::SHARED_BACKEND_NAME {
             return compose_shared::write_shared_service_logs(targets[0], tail, true, out);
         }
+        if targets[0].backend == compose_shared::GPU_BACKEND_NAME {
+            return compose_shared::write_gpu_service_logs(targets[0], tail, true, out);
+        }
         return stream_container_logs(&ctr_store, &targets[0].container_id, tail, true, out);
     }
 
     for svc in targets {
         if svc.backend == compose_shared::SHARED_BACKEND_NAME {
             compose_shared::write_shared_service_logs(svc, tail, false, out)?;
+            continue;
+        }
+        if svc.backend == compose_shared::GPU_BACKEND_NAME {
+            compose_shared::write_gpu_service_logs(svc, tail, false, out)?;
             continue;
         }
         let mut buf = Vec::new();

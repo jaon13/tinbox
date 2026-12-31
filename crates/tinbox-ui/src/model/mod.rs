@@ -5,10 +5,66 @@ mod nav;
 mod palette;
 mod snapshot;
 
+use serde::{Deserialize, Serialize};
+
 pub use forms::*;
 pub use nav::*;
 pub use palette::*;
 pub use snapshot::*;
+
+/// Parsed JSON status snapshot returned by `tinbox.exe gpu status --json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GpuStatusView {
+    #[serde(default)]
+    pub computecore_available: bool,
+    #[serde(default)]
+    pub computecore_error: Option<String>,
+    #[serde(default)]
+    pub lxss_lib_dir: String,
+    #[serde(default)]
+    pub lxss_lib_exists: bool,
+    #[serde(default)]
+    pub nvidia_lib_count: usize,
+    #[serde(default)]
+    pub missing_nvidia_libs: Vec<String>,
+    #[serde(default)]
+    pub kernel_source: String,
+    #[serde(default)]
+    pub kernel_path: Option<String>,
+    #[serde(default)]
+    pub broker_pipe_live: bool,
+    #[serde(default)]
+    pub process_elevated: bool,
+    #[serde(default)]
+    pub ready_for_probe: bool,
+}
+
+/// GPU-PV container row parsed from `tinbox.exe ps -a --json` where `backend == "gpu"`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GpuContainerView {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub image: String,
+    #[serde(default)]
+    pub backend: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub pid: Option<u32>,
+    #[serde(default)]
+    pub ip: String,
+    #[serde(default)]
+    pub port_forwards: Vec<SharedPortForwardView>,
+}
+
+/// Returns `true` for container backends hosted inside the Shared VM or GPU-PV UtilityVM.
+#[must_use]
+pub fn is_vm_container_backend(backend: &str) -> bool {
+    matches!(backend, "shared" | "gpu")
+}
 
 #[cfg(test)]
 mod tests {

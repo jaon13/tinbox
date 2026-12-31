@@ -21,3 +21,4 @@ pub mod settings_registry;
 pub mod settings_remote;
 pub mod settings_vm;
 pub mod snapshots;
+pub mod volumes;

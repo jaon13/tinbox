@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::model::{SharedVmContainerView, SharedVmStatusView};
+use crate::model::{is_vm_container_backend, SharedVmContainerView, SharedVmStatusView};
 
 /// Locates the sibling `tinbox.exe` CLI binary next to `tinbox-ui.exe` (or under `target/`).
 #[must_use]
@@ -69,8 +69,21 @@ pub fn query_shared_vm_status(engine_root: &Path) -> Result<SharedVmStatusView, 
         .map_err(|e| format!("Failed parsing vm status JSON: {e}"))
 }
 
-/// Queries `tinbox.exe ps -a --json` and extracts `backend == "shared"` containers.
-/// Callers must only invoke this when the Shared VM is already reported as running.
+/// Filters `tinbox.exe ps -a --json` rows to Shared VM and GPU-PV containers (`"shared"` | `"gpu"`).
+#[must_use]
+pub fn filter_vm_container_rows(rows: Vec<serde_json::Value>) -> Vec<SharedVmContainerView> {
+    rows.into_iter()
+        .filter(|row| {
+            row.get("backend")
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(is_vm_container_backend)
+        })
+        .filter_map(|row| serde_json::from_value::<SharedVmContainerView>(row).ok())
+        .collect()
+}
+
+/// Queries `tinbox.exe ps -a --json` and extracts `backend == "shared" | "gpu"` containers.
+/// Callers must only invoke this when the Shared VM or GPU-PV broker is already reported live.
 #[must_use]
 pub fn query_shared_vm_containers(engine_root: &Path) -> Vec<SharedVmContainerView> {
     let cli = locate_cli_binary(engine_root);
@@ -90,10 +103,7 @@ pub fn query_shared_vm_containers(engine_root: &Path) -> Vec<SharedVmContainerVi
     let Ok(rows) = serde_json::from_slice::<Vec<serde_json::Value>>(&out.stdout) else {
         return Vec::new();
     };
-    rows.into_iter()
-        .filter(|row| row.get("backend").and_then(serde_json::Value::as_str) == Some("shared"))
-        .filter_map(|row| serde_json::from_value::<SharedVmContainerView>(row).ok())
-        .collect()
+    filter_vm_container_rows(rows)
 }
 
 fn run_vm_lifecycle_cmd(
@@ -142,4 +152,23 @@ pub fn action_vm_restart(
     engine_root: &Path,
 ) -> Result<(String, Option<SharedVmStatusView>), String> {
     run_vm_lifecycle_cmd(engine_root, "restart")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filters_shared_and_gpu_container_rows() {
+        let rows = vec![
+            serde_json::json!({"id":"s-1","name":"web","backend":"shared","status":"running"}),
+            serde_json::json!({"id":"g-1","name":"cuda","backend":"gpu","status":"running"}),
+            serde_json::json!({"id":"o-1","name":"iso","backend":"openvmm","status":"stopped"}),
+            serde_json::json!({"id":"w-1","name":"leg","backend":"whpx","status":"stopped"}),
+        ];
+        let out = filter_vm_container_rows(rows);
+        assert_eq!(out.len(), 2);
+        assert_eq!(out[0].id, "s-1");
+        assert_eq!(out[1].id, "g-1");
+    }
 }

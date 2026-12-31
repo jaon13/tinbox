@@ -28,7 +28,7 @@ fn print_usage() {
     println!(
         "  tinbox run <image> [--pull missing|always|never] [--gpu | --gpus all|none] [-i] [-t] [-it] [-d] [--rm] [--restart <policy>] [--name <name>] [-e KEY=VAL] [-w <dir>] [-u <user[:group]>] [--backend whpx|openvmm] [--cpus <N>] [--memory <MiB>] [-v <vol|host_dir>:<guest_dir>] [-p <host_port>:<guest_port>] [--net] [--json] [--timeout-ms <ms>] [-- <cmd...>]"
     );
-    println!("  tinbox gpu <status|probe|install-service|uninstall-service> [--json]");
+    println!("  tinbox gpu <status|probe|stop-vm|fetch-kernel|install-service|uninstall-service> [--json]");
     println!("  tinbox volume create <name> [--size <MiB>] [--chown <uid[:gid]>] [--json]");
     println!("  tinbox volume ls [--json]");
     println!("  tinbox volume rm [-f] [--json] <name>");
@@ -52,6 +52,13 @@ fn print_usage() {
         "  tinbox snapshot restore <dir> [--keep-inplace] [--send-line <str>] [--openvmm-bin <path>] [--timeout-ms <ms>] [--json]"
     );
     println!("  tinbox vm <status|start|stop|restart> [--json]");
+    println!("  tinbox proxy <status|routes|start|stop|init-ca|sync-hosts> [options]");
+    println!("  tinbox sandbox <warm|run|ls|rm> [options]");
+    println!("  tinbox system <df|prune> [options]");
+    println!("  tinbox cp <ctr>:<path> <host_path> | <host_path> <ctr>:<path>");
+    println!("  tinbox tag <src> <dst> [--json]");
+    println!("  tinbox save -o <file.tar> <image> [--json]");
+    println!("  tinbox load -i <file.tar> [--json]");
     println!("  tinbox tui [--dump-frame <cols>x<rows>]");
 }
 
@@ -91,6 +98,13 @@ fn main() -> ExitCode {
         "__gpu-service-install" => cli::cmd_gpu_service_install(rest),
         "__gpu-service-uninstall" => cli::cmd_gpu_service_uninstall(),
         "vm" => tinbox::shared_vm::cli::cmd_vm(&ImageStore::default_engine_root(), rest),
+        "proxy" => cli::cmd_proxy(rest),
+        "sandbox" => cli::cmd_sandbox(rest),
+        "system" => cli::cmd_system(rest),
+        "cp" => cli::cmd_cp(rest),
+        "tag" => cli::cmd_tag(rest),
+        "save" => cli::cmd_save(rest),
+        "load" => cli::cmd_load(rest),
         "snapshot" => cli::cmd_snapshot(rest),
         "tui" => cli::cmd_tui(rest),
         "-h" | "--help" | "help" => {

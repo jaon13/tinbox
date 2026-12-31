@@ -36,13 +36,20 @@ fn tool_def(
     })
 }
 
-/// Returns the 14 standard MCP tool definitions exposed by `tinbox mcp`.
+/// Returns the 17 standard MCP tool definitions exposed by `tinbox mcp`.
 #[must_use]
 pub fn tool_definitions() -> Value {
     json!([
         tool_def(
             "tinbox_vm_status",
             "Get the status of the Shared OpenVMM Linux VM (state, memory, vCPUs, idle timer, kernel).",
+            json!({}),
+            &[],
+            tool_annotations(true, false, true, false),
+        ),
+        tool_def(
+            "tinbox_gpu_status",
+            "Get CUDA GPU-PV host readiness, TinboxGpuBroker status, and running GPU VM state without starting the VM.",
             json!({}),
             &[],
             tool_annotations(true, false, true, false),
@@ -213,6 +220,10 @@ pub fn tool_definitions() -> Value {
                 "isolate": {
                     "type": "boolean",
                     "description": "Run in a dedicated isolated microVM instead of the Shared VM (default: false)."
+                },
+                "gpu": {
+                    "type": "boolean",
+                    "description": "Run inside the HCS GPU-PV UtilityVM with CUDA passthrough (--gpu, default: false)."
                 }
             }),
             &["image"],
@@ -294,10 +305,54 @@ pub fn tool_definitions() -> Value {
             &["project"],
             tool_annotations(false, true, false, false),
         ),
+        tool_def(
+            "tinbox_sandbox_list",
+            "List warmed AI code-execution sandbox templates under .cache/sandboxes without cold-starting any VM.",
+            json!({}),
+            &[],
+            tool_annotations(true, false, true, false),
+        ),
+        tool_def(
+            "tinbox_sandbox_run",
+            "Execute an isolated ephemeral command in a warmed sandbox snapshot template or OCI image with strict timeout enforcement.",
+            json!({
+                "target": {
+                    "type": "string",
+                    "description": "Warmed sandbox template name or OCI image reference."
+                },
+                "cmd": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Command argv executed inside the sandbox."
+                },
+                "network": {
+                    "type": "string",
+                    "enum": ["none", "nat"],
+                    "description": "Network policy: 'none' (default, air-gapped isolated microVM) or 'nat'."
+                },
+                "timeout_ms": {
+                    "type": "integer",
+                    "minimum": 500,
+                    "maximum": 300000,
+                    "description": "Hard wall-clock timeout in milliseconds (default: 30000)."
+                },
+                "ro_mounts": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Optional read-only bind mounts like [\"D:\\\\src:/work\"]."
+                },
+                "isolate": {
+                    "type": "boolean",
+                    "description": "Force dedicated isolated microVM (default: false; always true when network='none')."
+                }
+            }),
+            &["target"],
+            tool_annotations(false, false, false, true),
+        ),
     ])
 }
 
-/// Returns the 4 read-only MCP resource definitions exposed by `tinbox mcp`.
+/// Returns the 5 read-only MCP resource definitions exposed by `tinbox mcp`.
 #[must_use]
 pub fn resource_definitions() -> Value {
     json!([
@@ -305,6 +360,12 @@ pub fn resource_definitions() -> Value {
             "uri": "tinbox://status",
             "name": "Shared VM Status",
             "description": "Live Shared OpenVMM VM status (state, memory, vCPUs, idle timer).",
+            "mimeType": "application/json"
+        },
+        {
+            "uri": "tinbox://gpu",
+            "name": "GPU-PV Status",
+            "description": "CUDA GPU-PV host readiness, TinboxGpuBroker state, and running GPU VM info.",
             "mimeType": "application/json"
         },
         {
@@ -334,10 +395,10 @@ mod tests {
     use std::collections::HashSet;
 
     #[test]
-    fn exposes_14_unique_valid_tools_and_4_resources() {
+    fn exposes_17_unique_valid_tools_and_5_resources() {
         let tools = tool_definitions();
         let arr = tools.as_array().unwrap();
-        assert_eq!(arr.len(), 14);
+        assert_eq!(arr.len(), 17);
         let mut names = HashSet::new();
         for tool in arr {
             let name = tool["name"].as_str().unwrap();
@@ -346,8 +407,34 @@ mod tests {
             assert_eq!(tool["inputSchema"]["additionalProperties"], false);
             assert!(tool["annotations"]["readOnlyHint"].is_boolean());
         }
+        assert!(names.contains("tinbox_gpu_status"));
+        assert!(names.contains("tinbox_sandbox_list"));
+        assert!(names.contains("tinbox_sandbox_run"));
+        let run_tool = arr.iter().find(|t| t["name"] == "tinbox_run").unwrap();
+        assert_eq!(
+            run_tool["inputSchema"]["properties"]["gpu"]["type"],
+            "boolean"
+        );
+        let sbx_list = arr
+            .iter()
+            .find(|t| t["name"] == "tinbox_sandbox_list")
+            .unwrap();
+        assert_eq!(sbx_list["annotations"]["readOnlyHint"], true);
+        assert_eq!(sbx_list["annotations"]["idempotentHint"], true);
+        let sbx_run = arr
+            .iter()
+            .find(|t| t["name"] == "tinbox_sandbox_run")
+            .unwrap();
+        assert_eq!(sbx_run["annotations"]["readOnlyHint"], false);
+        assert_eq!(
+            sbx_run["inputSchema"]["properties"]["network"]["enum"],
+            json!(["none", "nat"])
+        );
+        assert_eq!(sbx_run["inputSchema"]["required"], json!(["target"]));
 
         let resources = resource_definitions();
-        assert_eq!(resources.as_array().unwrap().len(), 4);
+        let res_arr = resources.as_array().unwrap();
+        assert_eq!(res_arr.len(), 5);
+        assert!(res_arr.iter().any(|r| r["uri"] == "tinbox://gpu"));
     }
 }

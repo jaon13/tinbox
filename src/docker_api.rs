@@ -222,8 +222,10 @@ pub fn parse_http_request<R: Read>(reader: &mut R) -> Result<Option<HttpRequest>
 
 fn write_resp<W: Write>(w: &mut W, r: &HttpResponse, head: bool) -> Result<(), String> {
     let mut hdr = format!(
-        "HTTP/1.1 {} {}\r\nApi-Version: 1.45\r\nOSType: linux\r\nServer: Tinbox/0.3.0\r\n",
-        r.status, r.reason
+        "HTTP/1.1 {} {}\r\nApi-Version: 1.45\r\nOSType: linux\r\nServer: Tinbox/{}\r\n",
+        r.status,
+        r.reason,
+        env!("CARGO_PKG_VERSION")
     );
     for (k, v) in &r.headers {
         let l = k.to_ascii_lowercase();

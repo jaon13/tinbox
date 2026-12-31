@@ -10,7 +10,7 @@ use super::hcn::HnsEndpointInfo;
 pub const GPU_HOST_DRIVE_BASE_PORT: u32 = 50010;
 
 /// Computes a power-of-two 64-bit High MMIO base and gap (`MiB`) large enough for `memory_mib`
-/// (up to 256 GiB+ unified memory on RTX Spark PCs) plus a 32 GiB GPU-PV BAR window.
+/// (up to 256 GiB+ on high-memory / unified-memory systems) plus a 32 GiB GPU-PV BAR window.
 #[must_use]
 pub fn compute_high_mmio_window(memory_mib: u64) -> (u64, u64) {
     const GAP_MB: u64 = 32_768;
@@ -128,7 +128,7 @@ impl GpuVmSpec {
 }
 
 /// Builds an HCS Schema v2.7 JSON document using `LinuxKernelDirect` on x86_64 or
-/// `Uefi` (`VmbFs`) on ARM64 (Windows 11 ARM64 / RTX Spark PC).
+/// `Uefi` (`VmbFs`) on Windows 11 ARM64 preview targets (experimental).
 #[must_use]
 pub fn build_gpu_uvm_document(spec: &GpuVmSpec) -> Value {
     build_gpu_uvm_document_for_arch(spec, cfg!(target_arch = "aarch64"))

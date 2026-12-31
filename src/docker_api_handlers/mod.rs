@@ -1,7 +1,12 @@
 //! Docker Engine API v1.45 route handlers backed by Shared VM and standalone `tinbox` stores.
 
+mod archive;
 mod containers;
+mod events;
+mod exec;
+mod networks;
 mod pending;
+mod volumes;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -17,11 +22,20 @@ use crate::virtio::vsock::PortForwardRule as Pfr;
 use crate::vmm::runner::FsMountConfig as Fsm;
 use crate::volume::BlockVolumeMount as Bvm;
 
+use archive::{handle_archive_get, handle_archive_put};
 use containers::{
     handle_container_create, handle_container_inspect, handle_container_logs,
     handle_containers_list, handle_lifecycle,
 };
+use events::handle_events;
+use exec::{handle_exec_create, handle_exec_inspect, handle_exec_start};
+use networks::{
+    handle_network_create, handle_network_delete, handle_network_inspect, handle_networks_list,
+};
 use pending::list_pending;
+use volumes::{
+    handle_volume_create, handle_volume_delete, handle_volume_inspect, handle_volumes_list,
+};
 
 pub(super) type ApiRes = Result<Resp, Resp>;
 pub(super) type Mounts = (Vec<Pfr>, Vec<Fsm>, Vec<Bvm>);
@@ -38,9 +52,9 @@ fn dispatch(root: &Path, req: &HttpRequest) -> ApiRes {
     match (req.method.as_str(), s.as_slice()) {
         ("GET" | "HEAD", ["_ping"]) => Ok(Resp::text(200, "OK", "text/plain; charset=utf-8", "OK")),
         ("GET", ["version"]) => Ok(ok_json(&json!({
-            "Version": "0.3.0", "ApiVersion": "1.45", "MinAPIVersion": "1.41", "Os": "linux",
+            "Version": env!("CARGO_PKG_VERSION"), "ApiVersion": "1.45", "MinAPIVersion": "1.41", "Os": "linux",
             "Arch": crate::oci::pull::default_oci_arch(), "Platform": { "Name": "Tinbox MicroVM Engine" },
-            "Components": [{ "Name": "Engine", "Version": "0.3.0" }]
+            "Components": [{ "Name": "Engine", "Version": env!("CARGO_PKG_VERSION") }]
         }))),
         ("GET", ["info"]) => handle_info(root),
         ("GET", ["containers", "json"]) => handle_containers_list(root, req),
@@ -51,6 +65,20 @@ fn dispatch(root: &Path, req: &HttpRequest) -> ApiRes {
         }
         ("DELETE", ["containers", id]) => handle_lifecycle(root, id, "delete", req),
         ("GET", ["containers", id, "logs"]) => handle_container_logs(root, id, req),
+        ("POST", ["containers", id, "exec"]) => handle_exec_create(root, id, req),
+        ("POST", ["exec", id, "start"]) => handle_exec_start(id, req),
+        ("GET", ["exec", id, "json"]) => handle_exec_inspect(id),
+        ("GET", ["containers", id, "archive"]) => handle_archive_get(root, id, req),
+        ("PUT", ["containers", id, "archive"]) => handle_archive_put(root, id, req),
+        ("GET", ["volumes"]) => handle_volumes_list(root),
+        ("POST", ["volumes", "create"]) => handle_volume_create(root, req),
+        ("GET", ["volumes", name]) => handle_volume_inspect(root, name),
+        ("DELETE", ["volumes", name]) => handle_volume_delete(root, name),
+        ("GET", ["networks"]) => handle_networks_list(root),
+        ("POST", ["networks", "create"]) => handle_network_create(root, req),
+        ("GET", ["networks", id]) => handle_network_inspect(root, id),
+        ("DELETE", ["networks", id]) => handle_network_delete(root, id),
+        ("GET", ["events"]) => handle_events(req),
         ("GET", ["images", "json"]) => {
             let is = ImageStore::new(root.join(".cache"));
             let items: Vec<Value> = is.list_images().map_err(e500)?.into_iter().map(|i| {
@@ -135,7 +163,7 @@ fn handle_info(root: &Path) -> ApiRes {
         "ID": "tinbox", "Name": "tinbox", "OperatingSystem": "Tinbox (Shared OpenVMM/WHPX)",
         "OSType": "linux", "Architecture": host_arch, "Containers": total,
         "ContainersRunning": run, "ContainersStopped": total.saturating_sub(run),
-        "ContainersPaused": 0, "Images": imgs.len(), "ServerVersion": "0.3.0"
+        "ContainersPaused": 0, "Images": imgs.len(), "ServerVersion": env!("CARGO_PKG_VERSION")
     })))
 }
 
@@ -157,173 +185,4 @@ fn pull_and_save(root: &Path, image_ref: &str) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::pending::should_use_shared_vm;
-    use super::*;
-    use crate::oci::store::LocalImageRecord;
-    use crate::{docker_api::DockerApiServer, win_pipe::connect_client};
-    use std::fs;
-    use std::io::{Read, Write};
-    use std::path::PathBuf;
-
-    fn temp_root(tag: &str) -> PathBuf {
-        let ns = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        std::env::temp_dir().join(format!("tinbox_api_{tag}_{}_{ns}", std::process::id()))
-    }
-
-    #[test]
-    fn live_docker_api_server_serves_core_routes() {
-        let root = temp_root("core");
-        let pipe = format!(
-            r"\\.\pipe\tinbox_api_test_{}_{}",
-            std::process::id(),
-            now_ms()
-        );
-        fs::create_dir_all(&root).unwrap();
-        let mut srv = DockerApiServer::start(root.clone(), pipe.clone()).unwrap();
-        assert!(srv.is_running());
-        for (p, exp) in [
-            ("/_ping", "\r\n\r\nOK"),
-            ("/v1.45/version", "\"ApiVersion\":\"1.45\""),
-            ("/info", "\"ServerVersion\":\"0.3.0\""),
-            ("/images/json", "\r\n\r\n[]"),
-            ("/containers/json?all=1", "\r\n\r\n[]"),
-            ("/containers/missing/json", "HTTP/1.1 404 Not Found"),
-            ("/v1.45/not-a-route", "page not found"),
-        ] {
-            let (mut c, mut buf) = (connect_client(&pipe, 2_000).unwrap(), Vec::new());
-            c.write_all(format!("GET {p} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())
-                .unwrap();
-            c.read_to_end(&mut buf).unwrap();
-            assert!(String::from_utf8(buf).unwrap().contains(exp), "{p}");
-        }
-        srv.stop();
-        assert!(!srv.is_running());
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn create_inspect_list_logs_delete_pending_shared_container() {
-        let root = temp_root("pending_shared");
-        let cache = root.join(".cache");
-        let img_path = cache.join("images").join("alpine.erofs");
-        fs::create_dir_all(img_path.parent().unwrap()).unwrap();
-        fs::write(&img_path, b"stub").unwrap();
-        let istore = ImageStore::new(cache);
-        istore
-            .save_image(LocalImageRecord {
-                reference: "alpine:latest".into(),
-                resolved_registry: "registry-1.docker.io".into(),
-                resolved_repository: "library/alpine".into(),
-                tag_or_digest: "latest".into(),
-                manifest_digest: "sha256:aa".into(),
-                config_digest: "sha256:bb".into(),
-                layer_digests: Vec::new(),
-                erofs_path: img_path.to_string_lossy().into_owned(),
-                erofs_size_bytes: 4,
-                erofs_sha256: "00".into(),
-                inode_count: 1,
-                block_count: 1,
-                init_injected: false,
-                init_sha256: None,
-                default_entrypoint: Vec::new(),
-                default_cmd: vec!["/bin/sh".into()],
-                default_env: vec!["PATH=/bin".into()],
-                working_dir: "/".into(),
-            })
-            .unwrap();
-
-        let mut q = HashMap::new();
-        q.insert("name".into(), "demo-shared".into());
-        let create_req = HttpRequest {
-            method: "POST".into(),
-            raw_path: "/containers/create?name=demo-shared".into(),
-            path: "/containers/create".into(),
-            query: q,
-            headers: HashMap::new(),
-            body: serde_json::to_vec(&json!({
-                "Image": "alpine:latest",
-                "Cmd": ["sleep", "10"],
-                "HostConfig": { "PortBindings": { "80/tcp": [{ "HostPort": "18240" }] } }
-            }))
-            .unwrap(),
-        };
-        let create_resp = handle_request(&root, &create_req);
-        assert_eq!(create_resp.status, 201);
-        let created: Value = serde_json::from_slice(&create_resp.body).unwrap();
-        let id = created["Id"].as_str().unwrap().to_owned();
-
-        let list_req = HttpRequest {
-            method: "GET".into(),
-            raw_path: "/containers/json?all=1".into(),
-            path: "/containers/json".into(),
-            query: HashMap::from([("all".into(), "1".into())]),
-            headers: HashMap::new(),
-            body: Vec::new(),
-        };
-        let list_resp = handle_request(&root, &list_req);
-        assert_eq!(list_resp.status, 200);
-        let listed: Value = serde_json::from_slice(&list_resp.body).unwrap();
-        assert_eq!(listed.as_array().unwrap().len(), 1);
-        assert_eq!(listed[0]["Labels"]["tinbox.backend"], "shared");
-        assert_eq!(listed[0]["State"], "created");
-
-        let inspect_req = HttpRequest {
-            method: "GET".into(),
-            raw_path: format!("/containers/{id}/json"),
-            path: format!("/containers/{id}/json"),
-            query: HashMap::new(),
-            headers: HashMap::new(),
-            body: Vec::new(),
-        };
-        let inspect_resp = handle_request(&root, &inspect_req);
-        assert_eq!(inspect_resp.status, 200);
-
-        let logs_req = HttpRequest {
-            method: "GET".into(),
-            raw_path: format!("/containers/{id}/logs"),
-            path: format!("/containers/{id}/logs"),
-            query: HashMap::new(),
-            headers: HashMap::new(),
-            body: Vec::new(),
-        };
-        assert_eq!(handle_request(&root, &logs_req).status, 200);
-
-        let del_req = HttpRequest {
-            method: "DELETE".into(),
-            raw_path: format!("/containers/{id}"),
-            path: format!("/containers/{id}"),
-            query: HashMap::new(),
-            headers: HashMap::new(),
-            body: Vec::new(),
-        };
-        assert_eq!(handle_request(&root, &del_req).status, 204);
-        assert!(list_pending(&root).is_empty());
-
-        fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn shared_vm_routing_respects_explicit_labels() {
-        let root = temp_root("routing");
-        assert!(should_use_shared_vm(&root, &json!({ "Image": "alpine" })));
-        assert!(!should_use_shared_vm(
-            &root,
-            &json!({ "Labels": { "tinbox.isolate": "true" } })
-        ));
-        assert!(!should_use_shared_vm(
-            &root,
-            &json!({ "Labels": { "tinbox.backend": "whpx" } })
-        ));
-        assert!(!should_use_shared_vm(
-            &root,
-            &json!({ "HostConfig": { "NetworkMode": "isolated" } })
-        ));
-        assert!(should_use_shared_vm(
-            &root,
-            &json!({ "Labels": { "tinbox.backend": "shared" } })
-        ));
-    }
-}
+mod tests;

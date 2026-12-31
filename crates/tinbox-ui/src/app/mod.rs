@@ -30,6 +30,7 @@ use crate::views::{
     kernels::render_kernels_view, modals::render_modals, network::render_network_view,
     network_model::NetworkViewState, settings::render_settings_view,
     settings_remote::RemoteHostDraft, snapshots::render_snapshots_view,
+    volumes::render_volumes_view,
 };
 
 /// Root native desktop application state for `tinbox-ui`.
@@ -232,6 +233,7 @@ impl eframe::App for WhpxGuiApp {
                 NavView::Network => render_network_view(self, ui),
                 NavView::Snapshots => render_snapshots_view(self, ui),
                 NavView::Images => render_images_view(self, ui),
+                NavView::Volumes => render_volumes_view(self, ui),
                 NavView::Kernels => render_kernels_view(self, ui),
                 NavView::Settings => render_settings_view(self, ui),
             });

@@ -8,17 +8,19 @@ pub enum NavView {
     Network,
     Snapshots,
     Images,
+    Volumes,
     Kernels,
     Settings,
 }
 
 impl NavView {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Containers,
         Self::Stacks,
         Self::Network,
         Self::Snapshots,
         Self::Images,
+        Self::Volumes,
         Self::Kernels,
         Self::Settings,
     ];
@@ -31,6 +33,7 @@ impl NavView {
             Self::Network => crate::icons::GLOBE,
             Self::Snapshots => crate::icons::CAMERA,
             Self::Images => crate::icons::HARD_DRIVES,
+            Self::Volumes => crate::icons::DISC,
             Self::Kernels => crate::icons::CPU,
             Self::Settings => crate::icons::SLIDERS,
         }
@@ -44,6 +47,7 @@ impl NavView {
             Self::Network => "nav.network",
             Self::Snapshots => "nav.snapshots",
             Self::Images => "nav.images",
+            Self::Volumes => "nav.volumes",
             Self::Kernels => "nav.kernels",
             Self::Settings => "nav.settings",
         }
@@ -57,6 +61,7 @@ impl NavView {
             Self::Network => "nav.network.sub",
             Self::Snapshots => "nav.snapshots.sub",
             Self::Images => "nav.images.sub",
+            Self::Volumes => "nav.volumes.sub",
             Self::Kernels => "nav.kernels.sub",
             Self::Settings => "nav.settings.sub",
         }

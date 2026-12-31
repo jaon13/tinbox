@@ -32,6 +32,8 @@ impl WhpxGuiApp {
         self.snapshot = load_engine_snapshot(&self.engine_root);
         self.snapshot.shared_containers = prev_shared;
         self.trigger_poll_shared_vm();
+        self.trigger_poll_gpu();
+        self.trigger_poll_storage();
         if self
             .selected_container_id
             .as_deref()

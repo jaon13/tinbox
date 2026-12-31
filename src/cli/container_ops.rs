@@ -34,7 +34,8 @@ pub(crate) fn cmd_ps(args: &[String]) -> ExitCode {
     if !show_all {
         items.retain(|m| m.status == "running");
     }
-    tinbox::shared_vm::cli::print_merged_ps(&items, show_all, json_mode)
+    let gpu = tinbox::gpu::cli_ops::list_gpu_containers(show_all);
+    tinbox::shared_vm::cli::print_merged_ps(&items, &gpu, show_all, json_mode)
 }
 
 pub(crate) fn cmd_stop(args: &[String]) -> ExitCode {
@@ -67,6 +68,9 @@ pub(crate) fn cmd_stop(args: &[String]) -> ExitCode {
     };
     if let Some(code) = tinbox::shared_vm::cli::try_shared_vm_stop(&query, timeout_secs, json_mode)
     {
+        return code;
+    }
+    if let Some(code) = tinbox::gpu::cli_ops::try_gpu_vm_stop(&query, timeout_secs, json_mode) {
         return code;
     }
     let engine_root = ImageStore::default_engine_root();
@@ -105,6 +109,9 @@ pub(crate) fn cmd_rm(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     };
     if let Some(code) = tinbox::shared_vm::cli::try_shared_vm_rm(&query, force, json_mode) {
+        return code;
+    }
+    if let Some(code) = tinbox::gpu::cli_ops::try_gpu_vm_rm(&query, force, json_mode) {
         return code;
     }
     let engine_root = ImageStore::default_engine_root();
@@ -236,19 +243,21 @@ pub(crate) fn cmd_exec(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    if let Some(code) =
-        tinbox::shared_vm::cli::try_shared_vm_exec(tinbox::shared_vm::cli::SharedExecArgs {
-            query: parsed.query.clone(),
-            cmd: parsed.cmd.clone(),
-            env: parsed.env.clone(),
-            workdir: parsed.workdir.clone(),
-            interactive: parsed.interactive,
-            tty: parsed.tty,
-            cols: parsed.cols,
-            rows: parsed.rows,
-            json_mode: parsed.json_mode,
-        })
-    {
+    let exec_args = tinbox::shared_vm::cli::SharedExecArgs {
+        query: parsed.query.clone(),
+        cmd: parsed.cmd.clone(),
+        env: parsed.env.clone(),
+        workdir: parsed.workdir.clone(),
+        interactive: parsed.interactive,
+        tty: parsed.tty,
+        cols: parsed.cols,
+        rows: parsed.rows,
+        json_mode: parsed.json_mode,
+    };
+    if let Some(code) = tinbox::shared_vm::cli::try_shared_vm_exec(exec_args.clone()) {
+        return code;
+    }
+    if let Some(code) = tinbox::gpu::cli_ops::try_gpu_vm_exec(exec_args) {
         return code;
     }
     let engine_root = ImageStore::default_engine_root();

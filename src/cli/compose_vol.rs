@@ -3,7 +3,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use tinbox::compose::{
-    compose_down, compose_logs, compose_ps, compose_up, resolve_compose_file, sanitize_project_name,
+    compose_down, compose_logs, compose_ps, compose_up_with_options, resolve_compose_file,
+    sanitize_project_name, ComposeUpOptions,
 };
 use tinbox::container::ContainerStore;
 use tinbox::oci::store::ImageStore;
@@ -34,6 +35,7 @@ fn default_compose_project(compose_file: Option<&PathBuf>) -> String {
 pub(crate) fn cmd_compose(args: &[String]) -> ExitCode {
     let mut compose_file: Option<PathBuf> = None;
     let mut project: Option<String> = None;
+    let mut profiles: Vec<String> = Vec::new();
     let mut subcmd: Option<String> = None;
     let mut sub_args: Vec<String> = Vec::new();
 
@@ -56,6 +58,14 @@ pub(crate) fn cmd_compose(args: &[String]) -> ExitCode {
                 project = Some(sanitize_project_name(v));
                 i += 1;
             }
+            "--profile" if subcmd.is_none() => {
+                let Some(v) = args.get(i + 1) else {
+                    eprintln!("Missing value for --profile <name>");
+                    return ExitCode::FAILURE;
+                };
+                profiles.push(v.clone());
+                i += 1;
+            }
             other if subcmd.is_none() && !other.starts_with('-') => {
                 subcmd = Some(other.to_owned());
             }
@@ -65,7 +75,9 @@ pub(crate) fn cmd_compose(args: &[String]) -> ExitCode {
     }
 
     let Some(subcmd) = subcmd else {
-        eprintln!("Usage: tinbox compose [-f <file>] [-p <project>] <up [-d]|down|ps|logs>");
+        eprintln!(
+            "Usage: tinbox compose [-f <file>] [-p <project>] [--profile <name>] <up [-d]|down|ps|logs>"
+        );
         return ExitCode::FAILURE;
     };
     let engine_root = ImageStore::default_engine_root();
@@ -73,8 +85,28 @@ pub(crate) fn cmd_compose(args: &[String]) -> ExitCode {
 
     match subcmd.as_str() {
         "up" => {
-            let detach = sub_args.iter().any(|a| a == "-d" || a == "--detach");
-            let json_mode = sub_args.iter().any(|a| a == "--json");
+            let mut detach = false;
+            let mut json_mode = false;
+            let mut j = 0usize;
+            while j < sub_args.len() {
+                match sub_args[j].as_str() {
+                    "-d" | "--detach" => detach = true,
+                    "--json" => json_mode = true,
+                    "--profile" => {
+                        let Some(v) = sub_args.get(j + 1) else {
+                            eprintln!("Missing value for --profile <name>");
+                            return ExitCode::FAILURE;
+                        };
+                        profiles.push(v.clone());
+                        j += 1;
+                    }
+                    other => {
+                        eprintln!("Unknown compose up argument: {other}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+                j += 1;
+            }
             let file = match resolve_compose_file(compose_file.as_deref()) {
                 Ok(f) => f,
                 Err(err) => {
@@ -82,7 +114,8 @@ pub(crate) fn cmd_compose(args: &[String]) -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            let state = match compose_up(&engine_root, &file, &proj) {
+            let up_opts = ComposeUpOptions { profiles };
+            let state = match compose_up_with_options(&engine_root, &file, &proj, &up_opts) {
                 Ok(s) => s,
                 Err(err) => {
                     eprintln!("compose up failed: {err}");

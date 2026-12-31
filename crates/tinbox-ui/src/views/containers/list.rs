@@ -5,7 +5,9 @@ use tinbox::container::ContainerMeta;
 
 use crate::app::WhpxGuiApp;
 use crate::icons;
-use crate::theme::{backend_badge, port_chip, status_dot};
+use crate::model::GpuContainerView;
+use crate::ops_gpu::gpu_containers_snapshot;
+use crate::theme::{backend_badge, icon_pill, port_chip, status_dot};
 use crate::win_shell::open_url;
 
 pub(super) fn render_container_list_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
@@ -73,8 +75,20 @@ pub(super) fn render_container_list_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
                 })
                 .cloned()
                 .collect();
+            let filtered_gpu: Vec<GpuContainerView> = gpu_containers_snapshot()
+                .into_iter()
+                .filter(|g| !app.snapshot.containers.iter().any(|c| c.id == g.id))
+                .filter(|g| {
+                    query.is_empty()
+                        || g.name.to_ascii_lowercase().contains(&query)
+                        || g.image.to_ascii_lowercase().contains(&query)
+                        || g.backend.to_ascii_lowercase().contains(&query)
+                        || "gpu".contains(&query)
+                        || g.id.to_ascii_lowercase().contains(&query)
+                })
+                .collect();
 
-            if filtered.is_empty() {
+            if filtered.is_empty() && filtered_gpu.is_empty() {
                 ui.add_space(28.0);
                 ui.vertical_centered(|ui| {
                     ui.label(
@@ -96,6 +110,10 @@ pub(super) fn render_container_list_pane(app: &mut WhpxGuiApp, ui: &mut Ui) {
                 .show(ui, |ui| {
                     for ctr in &filtered {
                         render_container_list_card(app, ui, ctr);
+                        ui.add_space(8.0);
+                    }
+                    for gctr in &filtered_gpu {
+                        render_gpu_container_list_card(app, ui, gctr);
                         ui.add_space(8.0);
                     }
                 });
@@ -133,7 +151,7 @@ fn render_container_list_card(app: &mut WhpxGuiApp, ui: &mut Ui, ctr: &Container
                     .color(crate::theme::palette().text_primary),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                backend_badge(ui, &ctr.backend);
+                render_backend_badge(ui, &ctr.backend);
             });
         });
         ui.add_space(4.0);
@@ -154,6 +172,94 @@ fn render_container_list_card(app: &mut WhpxGuiApp, ui: &mut Ui, ctr: &Container
                     .size(11.5)
                     .color(crate::theme::palette().text_muted),
             );
+        });
+        if !ctr.port_forwards.is_empty() {
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                for pf in &ctr.port_forwards {
+                    if port_chip(ui, pf.host_port, pf.guest_port) {
+                        let url = format!("http://127.0.0.1:{}", pf.host_port);
+                        if let Err(err) = open_url(&url) {
+                            app.set_toast(err, true);
+                        } else {
+                            app.set_toast(format!("Opened {url}"), false);
+                        }
+                    }
+                }
+            });
+        }
+    });
+
+    if resp.response.interact(egui::Sense::click()).clicked() {
+        app.select_container(ctr.id.clone());
+    }
+}
+
+fn render_backend_badge(ui: &mut Ui, backend: &str) {
+    if backend.eq_ignore_ascii_case("gpu") {
+        let p = crate::theme::palette();
+        icon_pill(
+            ui,
+            icons::LIGHTNING,
+            "GPU",
+            p.accent_emerald,
+            p.accent_emerald_bg,
+        );
+    } else {
+        backend_badge(ui, backend);
+    }
+}
+
+fn render_gpu_container_list_card(app: &mut WhpxGuiApp, ui: &mut Ui, ctr: &GpuContainerView) {
+    let selected = app.selected_container_id.as_deref() == Some(ctr.id.as_str());
+    let running = ctr.status == "running";
+    let frame = egui::Frame::new()
+        .fill(if selected {
+            crate::theme::palette().bg_card_selected
+        } else {
+            crate::theme::palette().bg_card
+        })
+        .stroke(Stroke::new(
+            1.0_f32,
+            if selected {
+                crate::theme::palette().border_active
+            } else {
+                crate::theme::palette().border_subtle
+            },
+        ))
+        .corner_radius(CornerRadius::same(9))
+        .inner_margin(Margin::same(12));
+
+    let resp = frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            status_dot(ui, running, false);
+            ui.label(
+                RichText::new(&ctr.name)
+                    .size(13.5)
+                    .strong()
+                    .color(crate::theme::palette().text_primary),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                render_backend_badge(ui, "gpu");
+            });
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(&ctr.image)
+                    .size(11.5)
+                    .monospace()
+                    .color(crate::theme::palette().text_secondary),
+            );
+            if !ctr.ip.is_empty() {
+                ui.label(
+                    RichText::new(format!("· {}", ctr.ip))
+                        .size(11.5)
+                        .monospace()
+                        .color(crate::theme::palette().text_muted),
+                );
+            }
         });
         if !ctr.port_forwards.is_empty() {
             ui.add_space(6.0);

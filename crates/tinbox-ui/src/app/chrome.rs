@@ -71,6 +71,7 @@ impl WhpxGuiApp {
             }
             NavView::Snapshots => self.snapshot.snapshots.len().to_string(),
             NavView::Images => self.snapshot.images.len().to_string(),
+            NavView::Volumes => crate::ops_storage::cached_volume_count().to_string(),
             NavView::Kernels => self
                 .snapshot
                 .kernel_report

@@ -82,6 +82,9 @@ pub(crate) fn cmd_logs(args: &[String]) -> ExitCode {
     if let Some(code) = tinbox::shared_vm::cli::try_shared_vm_logs(&query, tail, follow) {
         return code;
     }
+    if let Some(code) = tinbox::gpu::cli_ops::try_gpu_vm_logs(&query, tail, follow) {
+        return code;
+    }
     let engine_root = ImageStore::default_engine_root();
     let store = ContainerStore::from_engine_root(&engine_root);
     let mut stdout = std::io::stdout().lock();
@@ -144,6 +147,9 @@ pub(crate) fn cmd_inspect(args: &[String]) -> ExitCode {
     if let Ok(meta) = ctr_store.resolve(query) {
         let rep = build_container_inspect(&ctr_store, meta);
         return print_json(&rep);
+    }
+    if let Some(code) = tinbox::gpu::cli_ops::try_gpu_vm_inspect(query) {
+        return code;
     }
 
     let img_store = ImageStore::new(engine_root.join(".cache"));

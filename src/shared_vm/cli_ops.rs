@@ -25,8 +25,64 @@ pub struct SharedExecArgs {
     pub json_mode: bool,
 }
 
-/// Prints combined `ps` rows from standalone containers and (only if running) the Shared VM.
-pub fn print_merged_ps(standalone: &[ContainerMeta], show_all: bool, json_mode: bool) -> ExitCode {
+fn guest_row_json(c: &GuestContainerInfo, backend: &str) -> serde_json::Value {
+    let ports: Vec<serde_json::Value> = c
+        .ports
+        .iter()
+        .map(|p| {
+            serde_json::json!({
+                "host_port": p.host_port,
+                "guest_port": p.container_port,
+            })
+        })
+        .collect();
+    let image = if c.image.is_empty() {
+        "-"
+    } else {
+        c.image.as_str()
+    };
+    serde_json::json!({
+        "id": c.id,
+        "name": c.name,
+        "image": image,
+        "backend": backend,
+        "status": c.status,
+        "pid": c.pid,
+        "ip": c.ip,
+        "exit_code": c.exit_code,
+        "port_forwards": ports,
+    })
+}
+
+fn print_guest_row(c: &GuestContainerInfo, backend: &str) {
+    let pid_str = c.pid.map_or_else(|| "-".to_owned(), |p| p.to_string());
+    let ports = if c.ports.is_empty() {
+        "-".to_owned()
+    } else {
+        c.ports
+            .iter()
+            .map(|p| format!("{}:{}", p.host_port, p.container_port))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let image = if c.image.is_empty() {
+        "-"
+    } else {
+        c.image.as_str()
+    };
+    println!(
+        "{:<14} {:<16} {:<16} {:<9} {:<9} {:<8} {}",
+        c.id, c.name, image, backend, c.status, pid_str, ports
+    );
+}
+
+/// Prints combined `ps` rows from standalone, Shared VM (only if running), and GPU VM containers.
+pub fn print_merged_ps(
+    standalone: &[ContainerMeta],
+    gpu: &[GuestContainerInfo],
+    show_all: bool,
+    json_mode: bool,
+) -> ExitCode {
     let shared: Vec<GuestContainerInfo> = if SharedVmClient::is_running() {
         SharedVmClient::list_containers()
             .unwrap_or_default()
@@ -43,32 +99,10 @@ pub fn print_merged_ps(standalone: &[ContainerMeta], show_all: bool, json_mode: 
             .filter_map(|m| serde_json::to_value(m).ok())
             .collect();
         for c in &shared {
-            let ports: Vec<serde_json::Value> = c
-                .ports
-                .iter()
-                .map(|p| {
-                    serde_json::json!({
-                        "host_port": p.host_port,
-                        "guest_port": p.container_port,
-                    })
-                })
-                .collect();
-            let image = if c.image.is_empty() {
-                "-"
-            } else {
-                c.image.as_str()
-            };
-            rows.push(serde_json::json!({
-                "id": c.id,
-                "name": c.name,
-                "image": image,
-                "backend": "shared",
-                "status": c.status,
-                "pid": c.pid,
-                "ip": c.ip,
-                "exit_code": c.exit_code,
-                "port_forwards": ports,
-            }));
+            rows.push(guest_row_json(c, "shared"));
+        }
+        for c in gpu {
+            rows.push(guest_row_json(c, "gpu"));
         }
         match serde_json::to_string_pretty(&rows) {
             Ok(s) => println!("{s}"),
@@ -101,25 +135,10 @@ pub fn print_merged_ps(standalone: &[ContainerMeta], show_all: bool, json_mode: 
         );
     }
     for c in &shared {
-        let pid_str = c.pid.map_or_else(|| "-".to_owned(), |p| p.to_string());
-        let ports = if c.ports.is_empty() {
-            "-".to_owned()
-        } else {
-            c.ports
-                .iter()
-                .map(|p| format!("{}:{}", p.host_port, p.container_port))
-                .collect::<Vec<_>>()
-                .join(",")
-        };
-        let image = if c.image.is_empty() {
-            "-"
-        } else {
-            c.image.as_str()
-        };
-        println!(
-            "{:<14} {:<16} {:<16} {:<9} {:<9} {:<8} {}",
-            c.id, c.name, image, "shared", c.status, pid_str, ports
-        );
+        print_guest_row(c, "shared");
+    }
+    for c in gpu {
+        print_guest_row(c, "gpu");
     }
     ExitCode::SUCCESS
 }

@@ -5,6 +5,13 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+#[path = "store_df.rs"]
+mod store_df;
+#[path = "store_ops.rs"]
+mod store_ops;
+
+pub use store_df::{disk_usage_summary, recursive_dir_usage, DiskUsageBucket, DiskUsageSummary};
+
 /// Persisted metadata for a locally pulled and EROFS-built OCI container image.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LocalImageRecord {
@@ -199,10 +206,17 @@ impl ImageStore {
         };
         let removed = index.images.remove(pos);
         self.write_index(&index)?;
-        let erofs = Path::new(&removed.erofs_path);
-        if erofs.exists() {
-            fs::remove_file(erofs)
-                .map_err(|e| format!("Failed to delete EROFS file '{}': {e}", erofs.display()))?;
+        let still_used = index
+            .images
+            .iter()
+            .any(|r| r.erofs_path == removed.erofs_path);
+        if !still_used {
+            let erofs = Path::new(&removed.erofs_path);
+            if erofs.exists() {
+                fs::remove_file(erofs).map_err(|e| {
+                    format!("Failed to delete EROFS file '{}': {e}", erofs.display())
+                })?;
+            }
         }
         Ok(removed)
     }
@@ -374,5 +388,99 @@ mod tests {
             .to_string_lossy()
             .ends_with("alpine_latest__arm64.erofs"));
         assert_ne!(host, foreign);
+    }
+
+    #[test]
+    fn tag_save_load_roundtrip_and_shared_erofs_rm_safety() {
+        let base =
+            std::env::temp_dir().join(format!("tinbox_store_ops_test_{}", std::process::id()));
+        if base.exists() {
+            fs::remove_dir_all(&base).unwrap();
+        }
+        let store = ImageStore::new(base.join(".cache"));
+        store.ensure_dirs().unwrap();
+        let erofs = store.erofs_path_for_ref("alpine:latest");
+        fs::write(&erofs, b"erofs-payload-bytes").unwrap();
+        let rec = LocalImageRecord {
+            reference: "alpine:latest".to_owned(),
+            resolved_registry: "registry-1.docker.io".to_owned(),
+            resolved_repository: "library/alpine".to_owned(),
+            tag_or_digest: "latest".to_owned(),
+            manifest_digest: "sha256:0000".to_owned(),
+            config_digest: "sha256:1111".to_owned(),
+            layer_digests: vec!["sha256:2222".to_owned()],
+            erofs_path: erofs.to_string_lossy().into_owned(),
+            erofs_size_bytes: 19,
+            erofs_sha256: "placeholder".to_owned(),
+            inode_count: 3,
+            block_count: 1,
+            init_injected: true,
+            init_sha256: None,
+            default_entrypoint: vec![],
+            default_cmd: vec!["/bin/sh".to_owned()],
+            default_env: vec![],
+            working_dir: "/".to_owned(),
+        };
+        store.save_image(rec).unwrap();
+
+        let tagged = store.tag_image("alpine:latest", "myrepo/app:v1").unwrap();
+        assert_eq!(tagged.reference, "myrepo/app:v1");
+        assert_eq!(tagged.erofs_path, erofs.to_string_lossy().into_owned());
+        assert_eq!(tagged.tag_or_digest, "v1");
+
+        // Removing original tag keeps shared EROFS file intact for the second tag.
+        store.remove_image("alpine:latest").unwrap();
+        assert!(erofs.exists());
+
+        let tar_path = base.join("exported.tar");
+        store.save_image_tar("myrepo/app:v1", &tar_path).unwrap();
+        assert!(tar_path.is_file());
+
+        // Load into a separate clean store.
+        let dst_store = ImageStore::new(base.join("dst").join(".cache"));
+        let loaded = dst_store.load_image_tar(&tar_path).unwrap();
+        assert_eq!(loaded.reference, "myrepo/app:v1");
+        assert_eq!(loaded.erofs_size_bytes, 19);
+        assert_eq!(
+            fs::read(&loaded.erofs_path).unwrap(),
+            b"erofs-payload-bytes"
+        );
+
+        // Disk usage summary across all buckets without touching any VM.
+        let engine_root = base.join("df_root");
+        fs::create_dir_all(engine_root.join(".cache/images")).unwrap();
+        fs::write(engine_root.join(".cache/images/a.erofs"), b"12345").unwrap();
+        fs::create_dir_all(engine_root.join(".cache/blobs/sha256")).unwrap();
+        fs::write(engine_root.join(".cache/blobs/sha256/deadbeef"), b"1234").unwrap();
+        fs::create_dir_all(engine_root.join(".cache/volumes")).unwrap();
+        fs::write(engine_root.join(".cache/volumes/v1.img"), b"123").unwrap();
+        fs::create_dir_all(engine_root.join(".cache/gpu_volumes")).unwrap();
+        fs::write(engine_root.join(".cache/gpu_volumes/g1.vhdx"), b"12").unwrap();
+        fs::create_dir_all(engine_root.join(".cache/sandboxes/sb1")).unwrap();
+        fs::write(engine_root.join(".cache/sandboxes/sb1/t.json"), b"1").unwrap();
+        let ctr_dir = engine_root.join(".cache/containers/abc123");
+        fs::create_dir_all(&ctr_dir).unwrap();
+        fs::write(
+            ctr_dir.join("meta.json"),
+            r#"{"status":"exited","created_at_unix_ms":1}"#,
+        )
+        .unwrap();
+
+        let summary = disk_usage_summary(&engine_root);
+        assert_eq!(summary.images.count, 1);
+        assert_eq!(summary.images.size_bytes, 5);
+        assert_eq!(summary.blobs.count, 1);
+        assert_eq!(summary.blobs.size_bytes, 4);
+        assert_eq!(summary.volumes.count, 1);
+        assert_eq!(summary.volumes.size_bytes, 3);
+        assert_eq!(summary.gpu_volumes.count, 1);
+        assert_eq!(summary.gpu_volumes.size_bytes, 2);
+        assert_eq!(summary.sandboxes.count, 1);
+        assert_eq!(summary.sandboxes.size_bytes, 1);
+        assert_eq!(summary.containers_stopped.count, 1);
+        assert!(summary.total_bytes >= 15);
+        assert!(summary.reclaimable_bytes >= 4 + 3 + summary.containers_stopped.size_bytes);
+
+        fs::remove_dir_all(&base).unwrap();
     }
 }

@@ -4,17 +4,17 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>tinbox — Native Windows MicroVM Container Engine</title>
-  <meta name="description" content="Lightweight native Windows microVM container engine built in Rust on WHPX and OpenVMM, with Shared VM br0/veth networking, OCI auto-pull & search, MCP stdio server, and a native desktop UI." />
+  <meta name="description" content="Lightweight native Windows microVM container engine built in Rust on WHPX, OpenVMM, and HCS GPU-PV, with 12.88 GiB/s br0/veth, 1.8 GB/s SCSI VHDX volumes, ARM64 preview, TinPack installer, MCP server (17 tools), and native desktop UI." />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://jaon13.github.io/tinbox/" />
   <meta property="og:title" content="tinbox — Native Windows MicroVM Container Engine" />
-  <meta property="og:description" content="Persistent Shared OpenVMM VM & WHPX, 12.88 GiB/s br0/veth, 139 MB RAM for 5 containers, zero VC++ runtime, built-in MCP server, and native Rust GUI." />
+  <meta property="og:description" content="Shared OpenVMM VM, CUDA GPU-PV (--gpu), 1.8 GB/s SCSI VHDX volumes, Windows ARM64 preview, TinPack installer, MCP server (17 tools / 5 resources), and native Rust GUI." />
   <meta property="og:image" content="https://jaon13.github.io/tinbox/social-preview.png" />
   <meta property="og:image:width" content="1280" />
   <meta property="og:image:height" content="640" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="tinbox — Native Windows MicroVM Container Engine" />
-  <meta name="twitter:description" content="Lightweight native Windows microVM container engine in pure Rust (WHPX + OpenVMM, egui GUI, zero-dep MCP server)." />
+  <meta name="twitter:description" content="Lightweight native Windows microVM container engine in pure Rust (WHPX + OpenVMM + CUDA GPU-PV, ARM64 preview, MCP server)." />
   <meta name="twitter:image" content="https://jaon13.github.io/tinbox/social-preview.png" />
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
   <link rel="alternate icon" href="favicon.ico" />
@@ -46,7 +46,7 @@
           </svg>
         </span>
         <span>tinbox</span>
-        <span class="brand-ver">v0.3.2</span>
+        <span class="brand-ver">v0.5.0</span>
       </a>
       <nav class="nav-links" aria-label="Primary">
         <a href="#features" data-i18n="nav.features">Features</a>
@@ -71,21 +71,23 @@
       <div class="container">
         <div class="hero-badge">
           <span class="hero-dot" aria-hidden="true"></span>
-          <span class="hero-badge-seg">v0.3.2</span>
+          <span class="hero-badge-seg">v0.5.0</span>
           <span class="hero-badge-seg" aria-hidden="true">·</span>
           <span class="hero-badge-seg">Rust</span>
           <span class="hero-badge-seg" aria-hidden="true">·</span>
-          <span class="hero-badge-seg">WHPX + OpenVMM</span>
+          <span class="hero-badge-seg">WHPX · OpenVMM · GPU-PV</span>
+          <span class="hero-badge-seg" aria-hidden="true">·</span>
+          <span class="hero-badge-seg">ARM64 Preview</span>
           <span class="hero-badge-seg" aria-hidden="true">·</span>
           <span class="hero-badge-seg">MIT OR Apache-2.0</span>
         </div>
         <h1 data-i18n="hero.title">Native Windows MicroVM Container Engine</h1>
         <p class="hero-sub" data-i18n="hero.sub">
-          Persistent Shared OpenVMM VM delivering 12.88 GiB/s br0/veth and 139 MB RAM for 5 containers, paired with a standard MCP server and a native Rust desktop UI.
+          Persistent Shared OpenVMM VM (12.88 GiB/s br0/veth, 139 MB for 5 containers), optional CUDA GPU-PV (--gpu / 1.8 GB/s SCSI VHDX), Windows ARM64 preview, MCP server (17 tools), and native Rust UI.
         </p>
         <div class="hero-ctas">
           <a class="btn btn-primary" href="#docs" data-i18n="hero.cta_quick">Quickstart</a>
-          <a class="btn" href="https://github.com/jaon13/tinbox/releases/latest" target="_blank" rel="noopener" data-i18n="hero.cta_rel">Download v0.3.2</a>
+          <a class="btn" href="https://github.com/jaon13/tinbox/releases/latest" target="_blank" rel="noopener" data-i18n="hero.cta_rel">Download v0.5.0</a>
           <a class="btn" href="#mcp" data-i18n="hero.cta_mcp">MCP Setup</a>
           <a class="btn" href="https://github.com/jaon13/tinbox/wiki" target="_blank" rel="noopener" data-i18n="hero.cta_wiki" data-wiki-link>Wiki</a>
           <button type="button" class="btn" id="hero-demo-btn" data-i18n="hero.cta_video">▶ Watch Demo (24s)</button>
@@ -97,16 +99,16 @@
             <div class="stat-lbl" data-i18n="stat.1">br0/veth Peak (64 MiB)</div>
           </div>
           <div class="stat-pill">
+            <div class="stat-val">1.8 GB/s</div>
+            <div class="stat-lbl" data-i18n="stat.2">SCSI VHDX fsync Write</div>
+          </div>
+          <div class="stat-pill">
             <div class="stat-val">139 MB</div>
-            <div class="stat-lbl" data-i18n="stat.2">Host RAM · 5 Containers</div>
+            <div class="stat-lbl" data-i18n="stat.3">Host RAM · 5 Containers</div>
           </div>
           <div class="stat-pill">
-            <div class="stat-val">14 Tools</div>
-            <div class="stat-lbl" data-i18n="stat.3">Standard MCP + 4 Prompts</div>
-          </div>
-          <div class="stat-pill">
-            <div class="stat-val">0 VC++ DLL</div>
-            <div class="stat-lbl" data-i18n="stat.4">Static CRT Standalone</div>
+            <div class="stat-val">17 Tools</div>
+            <div class="stat-lbl" data-i18n="stat.4">MCP · 5 Res · 4 Prompts</div>
           </div>
         </div>
 
@@ -130,7 +132,7 @@
         </div>
         <div class="video-shell" id="demo-shell">
           <button type="button" class="video-facade" id="demo-facade" aria-label="Play 24-second tinbox demo video">
-            <img id="demo-thumb" src="assets/thumb-en.png" alt="tinbox v0.3.2 launch demo thumbnail" />
+            <img id="demo-thumb" src="assets/thumb-en.png" alt="tinbox launch demo thumbnail" />
             <span class="video-play-btn" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="34" height="34" fill="currentColor">
                 <path d="M8 5.5v13l10.5-6.5L8 5.5z" />
@@ -147,53 +149,61 @@
       <div class="container">
         <div class="section-head">
           <div class="section-kicker" data-i18n="feat.kicker">Architecture</div>
-          <h2 data-i18n="feat.title">Shared OpenVMM VM by default. Full microVM isolation on demand.</h2>
-          <p class="section-desc" data-i18n="feat.desc">Everyday containers share one lightweight OpenVMM Linux VM over br0/veth networking. Pass --isolate whenever you need a dedicated kernel sandbox.</p>
+          <h2 data-i18n="feat.title">Shared OpenVMM VM by default. CUDA GPU-PV &amp; full isolation on demand.</h2>
+          <p class="section-desc" data-i18n="feat.desc">Everyday containers share one lightweight OpenVMM Linux VM over br0/veth networking. Pass --gpu / --gpus all for HCS CUDA GPU-PV, or --isolate for a dedicated kernel sandbox.</p>
         </div>
 
         <div class="arch-card" aria-label="Architecture diagram">
-          <svg class="arch-svg" viewBox="0 0 920 220" role="img" aria-label="tinbox architecture diagram">
-            <rect class="box" x="16" y="20" width="150" height="36" rx="8" />
-            <text class="lbl" x="91" y="42" text-anchor="middle">tinbox CLI / TUI</text>
-            <rect class="box" x="16" y="68" width="150" height="36" rx="8" />
-            <text class="lbl" x="91" y="90" text-anchor="middle">tinbox-ui (GUI)</text>
-            <rect class="box-accent" x="16" y="116" width="150" height="36" rx="8" />
-            <text class="lbl" x="91" y="138" text-anchor="middle">tinbox mcp (AI)</text>
-            <rect class="box" x="16" y="164" width="150" height="36" rx="8" />
-            <text class="lbl" x="91" y="186" text-anchor="middle">Docker Pipe v1.45</text>
+          <svg class="arch-svg" viewBox="0 0 920 278" role="img" aria-label="tinbox architecture diagram">
+            <rect class="box" x="16" y="42" width="150" height="36" rx="8" />
+            <text class="lbl" x="91" y="64" text-anchor="middle">tinbox CLI / TUI</text>
+            <rect class="box" x="16" y="92" width="150" height="36" rx="8" />
+            <text class="lbl" x="91" y="114" text-anchor="middle">tinbox-ui (GUI)</text>
+            <rect class="box-accent" x="16" y="142" width="150" height="36" rx="8" />
+            <text class="lbl" x="91" y="164" text-anchor="middle">tinbox mcp (AI)</text>
+            <rect class="box" x="16" y="192" width="150" height="36" rx="8" />
+            <text class="lbl" x="91" y="214" text-anchor="middle">Docker Pipe v1.45</text>
 
-            <path class="conn" d="M166 38 L215 110 M166 86 L215 110 M166 134 L215 110 M166 182 L215 110" />
+            <path class="conn" d="M166 60 L215 135 M166 110 L215 135 M166 160 L215 135 M166 210 L215 135" />
 
-            <rect class="box" x="215" y="62" width="190" height="96" rx="10" />
-            <text class="lbl" x="310" y="94" text-anchor="middle">tinbox core (Rust)</text>
-            <text class="sub" x="310" y="116" text-anchor="middle">OCI v2 Search / Auto-Pull</text>
-            <text class="sub" x="310" y="134" text-anchor="middle">Parallel zlib-rs EROFS</text>
+            <rect class="box" x="215" y="88" width="190" height="96" rx="10" />
+            <text class="lbl" x="310" y="120" text-anchor="middle">tinbox core (Rust)</text>
+            <text class="sub" x="310" y="142" text-anchor="middle">OCI v2 Search / Auto-Pull</text>
+            <text class="sub" x="310" y="160" text-anchor="middle">Parallel zlib-rs EROFS</text>
 
-            <path class="conn" d="M405 92 L462 62 M405 128 L462 158" />
+            <path class="conn" d="M405 112 L462 56 M405 136 L462 138 M405 162 L462 222" />
 
-            <rect class="box-emerald" x="462" y="16" width="215" height="90" rx="10" />
-            <text class="lbl" x="569" y="42" text-anchor="middle">Shared OpenVMM VM (default)</text>
-            <text class="sub" x="569" y="62" text-anchor="middle">\\.\pipe\tinbox_shared_vm</text>
-            <text class="sub" x="569" y="80" text-anchor="middle">DynamicPortManager + vsock</text>
-            <text class="sub" x="569" y="96" text-anchor="middle">SingleInstanceGuard mutex</text>
+            <rect class="box-emerald" x="462" y="14" width="215" height="78" rx="10" />
+            <text class="lbl" x="569" y="38" text-anchor="middle">Shared OpenVMM VM (default)</text>
+            <text class="sub" x="569" y="57" text-anchor="middle">\\.\pipe\tinbox_shared_vm</text>
+            <text class="sub" x="569" y="75" text-anchor="middle">DynamicPortManager + vsock</text>
 
-            <rect class="box" x="462" y="122" width="215" height="82" rx="10" />
-            <text class="lbl" x="569" y="148" text-anchor="middle">Isolated MicroVM (--isolate)</text>
-            <text class="sub" x="569" y="168" text-anchor="middle">--backend whpx | openvmm</text>
-            <text class="sub" x="569" y="186" text-anchor="middle">CoW snapshots + whpx-ctr-init</text>
+            <rect class="box-accent" x="462" y="102" width="215" height="78" rx="10" />
+            <text class="lbl" x="569" y="126" text-anchor="middle">GPU-PV UtilityVM (--gpu)</text>
+            <text class="sub" x="569" y="145" text-anchor="middle">TinboxGpuBroker · HCS</text>
+            <text class="sub" x="569" y="163" text-anchor="middle">SCSI VHDX · Plan9 · AF_HYPERV</text>
 
-            <path class="conn" d="M677 61 L718 61 M677 163 L718 163" />
+            <rect class="box" x="462" y="190" width="215" height="74" rx="10" />
+            <text class="lbl" x="569" y="214" text-anchor="middle">Isolated MicroVM (--isolate)</text>
+            <text class="sub" x="569" y="233" text-anchor="middle">--backend whpx | openvmm</text>
+            <text class="sub" x="569" y="250" text-anchor="middle">CoW snapshots + whpx-ctr-init</text>
 
-            <rect class="box-soft" x="718" y="16" width="186" height="90" rx="10" />
-            <text class="lbl" x="811" y="44" text-anchor="middle">tinbox-guestd (musl)</text>
-            <text class="sub" x="811" y="64" text-anchor="middle">Linux br0 / veth bridge</text>
-            <text class="sub" x="811" y="82" text-anchor="middle">vmlinux-openvmm-v2.elf</text>
-            <text class="sub" x="811" y="96" text-anchor="middle">(external GPL-2.0-only)</text>
+            <path class="conn" d="M677 53 L718 53 M677 141 L718 141 M677 227 L718 227" />
 
-            <rect class="box-soft" x="718" y="122" width="186" height="82" rx="10" />
-            <text class="lbl" x="811" y="150" text-anchor="middle">Standalone Guest</text>
-            <text class="sub" x="811" y="170" text-anchor="middle">vmlinux-engine-v1.elf</text>
-            <text class="sub" x="811" y="188" text-anchor="middle">vmlinux-openvmm-v1.elf</text>
+            <rect class="box-soft" x="718" y="14" width="186" height="78" rx="10" />
+            <text class="lbl" x="811" y="38" text-anchor="middle">tinbox-guestd (musl)</text>
+            <text class="sub" x="811" y="57" text-anchor="middle">Linux br0 / veth bridge</text>
+            <text class="sub" x="811" y="75" text-anchor="middle">vmlinux-openvmm-v2.elf</text>
+
+            <rect class="box-soft" x="718" y="102" width="186" height="78" rx="10" />
+            <text class="lbl" x="811" y="126" text-anchor="middle">tinbox-guestd + /dev/dxg</text>
+            <text class="sub" x="811" y="145" text-anchor="middle">HNS NAT / DHCPv4 / ext4</text>
+            <text class="sub" x="811" y="163" text-anchor="middle">dxgkrnl kernel (external)</text>
+
+            <rect class="box-soft" x="718" y="190" width="186" height="74" rx="10" />
+            <text class="lbl" x="811" y="214" text-anchor="middle">Standalone Guest</text>
+            <text class="sub" x="811" y="233" text-anchor="middle">vmlinux-engine-v1.elf</text>
+            <text class="sub" x="811" y="250" text-anchor="middle">vmlinux-openvmm-v1.elf</text>
           </svg>
         </div>
 
@@ -204,29 +214,29 @@
             <p data-i18n="feat.c1.body">Single OpenVMM daemon with mutex race protection, br0/veth bridge, dynamic -p port forwarding, and automatic idle shutdown.</p>
           </article>
           <article class="card">
-            <span class="card-tag" data-i18n="feat.c2.tag">Registry UX</span>
-            <h3 data-i18n="feat.c2.title">Auto-Pull, Search &amp; Auth</h3>
-            <p data-i18n="feat.c2.body">Supports --pull missing|always|never, on-demand docker.io / quay.io search, tag listing, and local-only auth.json credentials.</p>
+            <span class="card-tag" data-i18n="feat.c2.tag">CUDA GPU-PV</span>
+            <h3 data-i18n="feat.c2.title">--gpu &amp; 1.8 GB/s SCSI VHDX</h3>
+            <p data-i18n="feat.c2.body">Optional TinboxGpuBroker + HCS UtilityVM (/dev/dxg, Plan9 -v, AF_HYPERV -p, O(N) log stream) integrated across CLI, GUI, Compose, and MCP.</p>
           </article>
           <article class="card">
             <span class="card-tag" data-i18n="feat.c3.tag">AI Native</span>
-            <h3 data-i18n="feat.c3.title">MCP Server + Agent Skill</h3>
-            <p data-i18n="feat.c3.body">Zero-dep Rust JSON-RPC 2.0 server with 14 tools, 4 resources, 4 workflow prompts, and a portable SKILL.md guide.</p>
+            <h3 data-i18n="feat.c3.title">MCP Server (17 Tools)</h3>
+            <p data-i18n="feat.c3.body">Zero-dep Rust JSON-RPC 2.0 server with 17 tools (incl. tinbox_gpu_status), 5 resources (incl. tinbox://gpu), 4 prompts, and SKILL.md.</p>
           </article>
           <article class="card">
-            <span class="card-tag" data-i18n="feat.c4.tag">Native UI</span>
-            <h3 data-i18n="feat.c4.title">Desktop GUI + TUI</h3>
-            <p data-i18n="feat.c4.body">Live Dark/Light/System themes, 5 languages, 4-tab searchable Settings, system tray, and a Lazydocker-style ratatui TUI.</p>
+            <span class="card-tag" data-i18n="feat.c4.tag">ARM64 &amp; Packaging</span>
+            <h3 data-i18n="feat.c4.title">ARM64 Preview &amp; TinPack</h3>
+            <p data-i18n="feat.c4.body">Windows ARM64 UEFI VmbFs preview with __arm64 EROFS cache, plus zero-VC++-DLL Inno Setup and TinPack installers.</p>
           </article>
           <article class="card">
-            <span class="card-tag" data-i18n="feat.c5.tag">Compatibility</span>
-            <h3 data-i18n="feat.c5.title">Docker CLI &amp; Pipe API</h3>
-            <p data-i18n="feat.c5.body">Compose stacks, ext2 volumes, multi-stage Dockerfile builds, restart policies, and Docker API v1.45 over Named Pipe.</p>
+            <span class="card-tag" data-i18n="feat.c5.tag">Native UI &amp; CLI</span>
+            <h3 data-i18n="feat.c5.title">Desktop GUI, Compose &amp; Pipe API</h3>
+            <p data-i18n="feat.c5.body">5-language Dark/Light GUI with GPU-PV card &amp; badges, Compose gpu/gpus support, OCI search/auto-pull, and Docker API v1.45.</p>
           </article>
           <article class="card">
             <span class="card-tag amber" data-i18n="feat.c6.tag">Compliance</span>
             <h3 data-i18n="feat.c6.title">Strict License Separation</h3>
-            <p data-i18n="feat.c6.body">Zero GPL crates enforced by cargo-deny. External GPL-2.0-only Linux kernels are verified with Ed25519 + SHA-256.</p>
+            <p data-i18n="feat.c6.body">Zero GPL crates enforced by cargo-deny. External GPL-2.0-only kernels (incl. dxgkrnl) are verified with Ed25519 + SHA-256.</p>
           </article>
         </div>
       </div>
@@ -367,7 +377,7 @@
         </div>
 
         <p class="footnote" data-i18n="bench.foot">
-          Additional highlights: WHPX cold boot 115.78 ms (P50) · CoW snapshot restore 22.86 ms (WHPX) / 33.30 ms (OpenVMM) · zlib-rs EROFS build 118.35 ms (redis:7-alpine).
+          Additional highlights: HCS SCSI VHDX fsync write 1.8 GB/s (live-verified v0.4.0) · WHPX cold boot 115.78 ms (P50) · CoW snapshot restore 22.86 ms (WHPX) / 33.30 ms (OpenVMM) · zlib-rs EROFS build 118.35 ms (redis:7-alpine).
         </p>
       </div>
     </section>
@@ -429,10 +439,11 @@
           </div>
 
           <div class="card">
-            <h3 data-i18n="mcp.tools_title">14 Annotated Tools</h3>
+            <h3 data-i18n="mcp.tools_title">15 Annotated Tools</h3>
             <p data-i18n="mcp.legend">Green = readOnly · Blue = mutating · Amber = destructive</p>
             <div class="pill-grid">
               <span class="tool-pill ro">tinbox_vm_status</span>
+              <span class="tool-pill ro">tinbox_gpu_status</span>
               <span class="tool-pill ro">tinbox_ps</span>
               <span class="tool-pill ro">tinbox_logs</span>
               <span class="tool-pill ro">tinbox_images</span>
@@ -447,9 +458,10 @@
               <span class="tool-pill dest">tinbox_container_control</span>
               <span class="tool-pill dest">tinbox_compose_down</span>
             </div>
-            <h3 style="margin-top: 20px;" data-i18n="mcp.res_title">4 Read-Only Resources</h3>
+            <h3 style="margin-top: 20px;" data-i18n="mcp.res_title">5 Read-Only Resources</h3>
             <div class="pill-grid">
               <span class="tool-pill res">tinbox://status</span>
+              <span class="tool-pill res">tinbox://gpu</span>
               <span class="tool-pill res">tinbox://containers</span>
               <span class="tool-pill res">tinbox://images</span>
               <span class="tool-pill res">tinbox://stacks</span>
@@ -489,14 +501,15 @@
         </div>
 
         <div class="doc-panel" data-doc-panel="quick">
-          <h3 data-i18n="doc.q.title">Install tinbox (Windows 10/11 x64 + WHPX)</h3>
-          <p data-i18n="doc.q.body">v0.3.1+ uses static MSVC CRT linking, so no separate VC++ runtime is required. After installing, fetch the external Ed25519-verified Linux kernels once via setup-runtime.ps1.</p>
+          <h3 data-i18n="doc.q.title">Install tinbox (Windows 10/11 x64 · ARM64 Preview)</h3>
+          <p data-i18n="doc.q.body">v0.3.1+ uses static MSVC CRT linking, so no separate VC++ runtime is required. After installing, fetch the external Ed25519-verified Linux kernels once via setup-runtime.ps1 (or tinbox gpu fetch-kernel for CUDA GPU-PV).</p>
 
           <div class="sub-tab-bar" role="tablist" aria-label="Install methods">
             <button class="sub-tab-btn active" type="button" data-install-tab="exe" data-i18n="inst.t.exe">Windows Installer (.exe)</button>
+            <button class="sub-tab-btn" type="button" data-install-tab="tinpack" data-i18n="inst.t.tinpack">TinPack Installer</button>
             <button class="sub-tab-btn" type="button" data-install-tab="winget" data-i18n="inst.t.winget">WinGet</button>
             <button class="sub-tab-btn" type="button" data-install-tab="cargo" data-i18n="inst.t.cargo">Cargo (crates.io)</button>
-            <button class="sub-tab-btn" type="button" data-install-tab="zip" data-i18n="inst.t.zip">Portable ZIP</button>
+            <button class="sub-tab-btn" type="button" data-install-tab="zip" data-i18n="inst.t.zip">Portable ZIP (x64 / ARM64)</button>
           </div>
 
           <div class="code-box">
@@ -509,7 +522,8 @@
           <p id="inst-note" class="install-note"></p>
 
           <div class="doc-link-row">
-            <a class="doc-link" href="https://github.com/jaon13/tinbox/releases/latest" target="_blank" rel="noopener">GitHub Releases (v0.3.2) →</a>
+            <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/docs/GPU.md" target="_blank" rel="noopener">docs/GPU.md →</a>
+            <a class="doc-link" href="https://github.com/jaon13/tinbox/releases/latest" target="_blank" rel="noopener">GitHub Releases (v0.5.0) →</a>
             <a class="doc-link" href="https://github.com/jaon13/tinbox/wiki" target="_blank" rel="noopener" data-i18n="docs.wiki_link" data-wiki-link>Open GitHub Wiki →</a>
             <a class="doc-link" href="https://github.com/jaon13/tinbox/blob/main/docs/RELEASE_GUIDE.md" target="_blank" rel="noopener">docs/RELEASE_GUIDE.md →</a>
           </div>
@@ -527,6 +541,8 @@
 tinbox login ghcr.io -u &lt;user&gt; --password-stdin
 tinbox run -d --name web -p 18080:80 --pull missing nginx:alpine
 tinbox run --rm --isolate --backend whpx alpine:latest -- uname -a
+tinbox gpu status; tinbox gpu fetch-kernel
+tinbox run --rm --gpu nvidia/cuda:12.6.0-base-ubuntu24.04 -- nvidia-smi
 tinbox ps -a; tinbox logs web; tinbox exec web -- ls /
 tinbox vm stop
 tinbox mcp --print-config

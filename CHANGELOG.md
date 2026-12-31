@@ -2,6 +2,34 @@
 
 All notable changes to `tinbox` and `tinbox-ui` are documented in this file.
 
+## [0.5.0] - 2026-12-31
+
+### Added
+- **Unified GPU-PV Integration Across CLI, Compose, MCP & GUI (`src/gpu/cli_ops.rs`, `src/compose/`, `src/mcp/`, `crates/tinbox-ui/`)**:
+  - Merged active GPU UtilityVM containers (`backend: "gpu"`) into `tinbox ps`, `logs` (incremental `offset` follow), `inspect`, `exec` (over `AF_HYPERV`), `stop`, and `rm` without cold-starting idle VMs.
+  - Added Compose support for `gpu: true`, `gpus: all`, and `deploy.resources.reservations.devices` (`driver: nvidia` / `capabilities: [gpu]`) with full `up`/`ps`/`down`/`logs` lifecycle.
+  - Added MCP tool `tinbox_gpu_status`, read-only resource `tinbox://gpu`, and optional `gpu` boolean parameter on `tinbox_run`.
+  - Added the **GPU-PV (CUDA / HCS)** status & control card under `Settings -> Engine` (broker install/uninstall, GPU kernel fetch, probe, stop VM), `GPU` container badges, and 25 new i18n keys across all 5 locales.
+- **Docker Engine API v1.45 Parity (`src/docker_api_handlers/`)**:
+  - Added `exec` (`POST /containers/{id}/exec`, `POST /exec/{id}/start`, `GET /exec/{id}/json` with 8-byte multiplexed framing for `Tty: false`), `volumes` (`/volumes*`), `networks` (`/networks*` with built-in `bridge`/`tinbox`, Compose networks, and persisted custom networks), `events` (bounded 512-entry ring buffer with `since`/`until`), and `archive` (`GET`/`PUT /containers/{id}/archive` with pure-Rust `tar` and zip-slip rejection).
+- **Production Compose Spec Expansion (`src/compose/`, `src/cli/compose_vol.rs`)**:
+  - Added `build:` (shorthand & mapping with auto-build), `env_file:` (string/list merged under explicit `environment:`), `profiles:` (`--profile <name>`), top-level `volumes:` auto-creation, and `healthcheck:` + long-form `depends_on` (`condition: service_started | service_healthy`).
+- **Local `*.tinbox.local` Reverse Proxy (`src/proxy/`, `src/cli/proxy.rs`, `src/settings.rs`, `src/daemon.rs`)**:
+  - Pure-Rust HTTP/1.1 reverse proxy dispatching by `Host:` header (including WebSocket `Upgrade` bidirectional tunneling), 404 active-route listing / 502 upstream errors, dev CA helper (`openssl` / `New-SelfSignedCertificate` + `certutil`), and marker-delimited Windows `hosts` sync (dry-run default). Opt-in via `settings.proxy.enabled = false` default.
+- **AI Agent Sandbox Service (`src/sandbox/`, `src/cli/sandbox.rs`, `src/mcp/sandbox_handlers.rs`)**:
+  - Added `tinbox sandbox <warm|run|ls|rm>` with CoW snapshot template warm/restore, ephemeral isolated fallback, hard wall-clock timeouts, and structured JSON output.
+  - Expanded MCP to **17 tools** and **5 read-only resources** by adding `tinbox_sandbox_list` and `tinbox_sandbox_run`.
+- **Storage CLI, Offline Image Transfer, DPAPI Auth & Build Improvements (`src/cli/system_ops*.rs`, `src/oci/`, `src/build/`)**:
+  - Added `tinbox system df` / `system prune`, `tinbox cp`, `tinbox tag`, `tinbox save`, and `tinbox load` (flat tar traversal checks and streaming SHA-256 verification).
+  - Added Windows DPAPI encryption (`src/oci/dpapi.rs`, `crypt32.dll` + RAII `LocalFreeGuard`) storing new credentials as `"dpapi:<base64>"` while reading legacy base64 and `~/.docker/config.json` seamlessly.
+  - Added `.dockerignore` filtering (`#`, `!` negation, `*`/`**`/`?`, trailing `/`) during `COPY` staging and recognized `SHELL`/`HEALTHCHECK` Dockerfile instructions.
+- **Desktop GUI `Volumes & Storage` View & Terminal Launch UX (`crates/tinbox-ui/`)**:
+  - Added `NavView::Volumes` (`ops_storage`, `views/volumes.rs`) with 4 storage summary cards, ext2 + GPU `.vhdx` volume table, inline volume create/delete, and `Prune Unused`.
+  - Added **Open in Terminal** button (`wt.exe` with `powershell.exe` fallback) in Containers → Exec tab, with 33 new i18n keys across all 5 locales.
+
+### Fixed
+- **Docker Engine API version parity (`src/docker_api.rs`, `src/docker_api_handlers/mod.rs`)**: Replaced hardcoded `"0.3.0"` server/API version strings with `env!("CARGO_PKG_VERSION")`.
+
 ## [0.4.1] - 2026-12-31
 
 ### Performance
@@ -21,7 +49,7 @@ All notable changes to `tinbox` and `tinbox-ui` are documented in this file.
 - **High-Speed HCS SCSI VHDX Named Volumes (`src/gpu/vhdx.rs`, `crates/tinbox-guestd/src/scsi_fs.rs`)**: Unprivileged `virtdisk.dll` dynamic 256 GiB `.vhdx` creation and hot-attach (up to 64 LUNs) with pure-Rust sparse `flex_bg` ext2 formatting and persistent `ext4` mounting (live-verified `1.8 GB/s` `fsync` write throughput).
 - **Outbound HNS NAT/ICS Networking + Pure-Rust DHCPv4 Client (`src/gpu/hcn.rs`, `crates/tinbox-guestd/src/dhcp.rs`)**: Automatic Windows HCN endpoint creation and hot-attach via `HcsModifyComputeSystem`, deterministic FNV-1a hash-derived fallback IP on `Default Switch` (`ICS`), RFC 2131 DHCPv4 DORA lease acquisition in `tinbox-guestd` with automatic static cmdline fallback, and direct `eth0` fallback when legacy `iptable_nat` is absent.
 - **Signed GPU-PV Kernel Fetch & Memory Scaling (`src/kernel/gpu_fetch.rs`, `src/cli/gpu.rs`, `src/cli/kernel.rs`)**: `tinbox gpu fetch-kernel` and `tinbox kernel fetch --profile gpu|gpu-x64|gpu-arm64` downloading Ed25519 + SHA-256 verified `dxgkrnl` + built-in `EROFS` kernels from `jaon13/tinbox-kernels`, plus automatic idle GPU VM memory resize up to 256 GiB unified memory (dynamic 64-bit High MMIO window).
-- **Windows ARM64 / RTX Spark PC Preview (`src/gpu/hcs_schema.rs`, `src/gpu/broker.rs`, `src/cli/run.rs`)**: ARM64 UEFI `VmbFs` staged boot directory (`<cache_dir>\gpu_vm_boot\`), dual-arch OCI `linux/arm64` EROFS cache separation (`__arm64`), automatic HCS UtilityVM fallback for non-`--gpu` containers on `aarch64` when `openvmm.exe` is absent, and `windows-11-arm` CI packaging.
+- **Windows on ARM64 Preview (Experimental / Hardware-Unverified)** (`src/gpu/hcs_schema.rs`, `src/gpu/broker.rs`, `src/cli/run.rs`): ARM64 UEFI `VmbFs` staged boot directory (`<cache_dir>\gpu_vm_boot\`), dual-arch OCI `linux/arm64` EROFS cache separation (`__arm64`), automatic HCS UtilityVM fallback for non-`--gpu` containers on `aarch64` when `openvmm.exe` is absent, and `windows-11-arm` CI packaging.
 - **TinPack Installer CI Integration (`.github/workflows/release.yml`, `packaging/tinpack/tinpack.toml`)**: Builds `tinbox-<tag>-x86_64-pc-windows-msvc-tinpack-setup.exe` alongside the Inno Setup installer and appends its SHA-256 to `SHA256SUMS`.
 
 ### Fixed

@@ -18,6 +18,8 @@ use crate::virtio::{fs::FsCacheMode, vsock::PortForwardRule as Pfr};
 use crate::vmm::{openvmm_backend::resolve_openvmm_bin, runner::FsMountConfig as Fsm, VmmBackend};
 use crate::volume::{BlockVolumeMount as Bvm, VolumeStore};
 
+use super::events::record_container_event;
+use super::exec::encode_multiplexed_stream;
 use super::pending::{
     create_pending_shared, delete_pending, find_pending, list_pending, shared_image_label,
     should_use_shared_vm, SharedCreateInput,
@@ -211,11 +213,14 @@ pub(super) fn handle_container_create(root: &Path, req: &HttpRequest) -> ApiRes 
         timeout_ms: 0,
     };
     match create_container(&ContainerStore::from_engine_root(root), spec) {
-        Ok(m) => Ok(Resp::json(
-            201,
-            "Created",
-            &json!({ "Id": m.id, "Warnings": [] }),
-        )),
+        Ok(m) => {
+            record_container_event("create", &m.id, &m.name, &m.image, None);
+            Ok(Resp::json(
+                201,
+                "Created",
+                &json!({ "Id": m.id, "Warnings": [] }),
+            ))
+        }
         Err(e) if e.contains("already in use") => Err(e409(e)),
         Err(e) => Err(e400(e)),
     }
@@ -294,15 +299,26 @@ pub(super) fn handle_lifecycle(root: &Path, id: &str, op: &str, req: &HttpReques
     if let Ok(m) = store.resolve(id) {
         let res = match (op, is_up(&m)) {
             ("start", true) | ("stop", false) => return Ok(Resp::not_modified()),
-            ("start", false) => start_existing_container(&store, &m.id, false).map(|_| ()),
-            ("stop", true) => stop_container(&store, &m.id, t).map(|_| ()),
+            ("start", false) => start_existing_container(&store, &m.id, false).map(|_| {
+                record_container_event("start", &m.id, &m.name, &m.image, None);
+            }),
+            ("stop", true) => stop_container(&store, &m.id, t).map(|_| {
+                record_container_event("stop", &m.id, &m.name, &m.image, None);
+                record_container_event("die", &m.id, &m.name, &m.image, m.exit_code.or(Some(0)));
+            }),
             ("restart", up) => {
                 if up {
                     stop_container(&store, &m.id, t).map_err(e500)?;
+                    record_container_event("stop", &m.id, &m.name, &m.image, None);
+                    record_container_event("die", &m.id, &m.name, &m.image, Some(0));
                 }
-                start_existing_container(&store, &m.id, false).map(|_| ())
+                start_existing_container(&store, &m.id, false).map(|_| {
+                    record_container_event("start", &m.id, &m.name, &m.image, None);
+                })
             }
-            ("delete", _) => remove_container(&store, &m.id, force).map(|_| ()),
+            ("delete", _) => remove_container(&store, &m.id, force).map(|_| {
+                record_container_event("destroy", &m.id, &m.name, &m.image, None);
+            }),
             _ => return Err(e404("page not found")),
         };
         return match res {
@@ -317,11 +333,13 @@ pub(super) fn handle_lifecycle(root: &Path, id: &str, op: &str, req: &HttpReques
                 SharedVmClient::ensure_running(root).map_err(e500)?;
                 SharedVmClient::run_container(p.spec).map_err(e500)?;
                 delete_pending(root, &p.id).map_err(e500)?;
+                record_container_event("start", &p.id, &p.name, &p.image, None);
                 Ok(Resp::no_content())
             }
             "stop" => Ok(Resp::not_modified()),
             "delete" => {
                 delete_pending(root, &p.id).map_err(e500)?;
+                record_container_event("destroy", &p.id, &p.name, &p.image, None);
                 Ok(Resp::no_content())
             }
             _ => Err(e404("page not found")),
@@ -329,6 +347,7 @@ pub(super) fn handle_lifecycle(root: &Path, id: &str, op: &str, req: &HttpReques
     }
     if SharedVmClient::is_running() {
         if let Ok(c) = SharedVmClient::inspect_container(id) {
+            let img = shared_image_label(&c);
             return match (op, c.status == "running") {
                 ("start", true) | ("stop", false) => Ok(Resp::not_modified()),
                 ("start" | "restart", _) => Err(e400(
@@ -336,11 +355,24 @@ pub(super) fn handle_lifecycle(root: &Path, id: &str, op: &str, req: &HttpReques
                 )),
                 ("stop", true) => {
                     SharedVmClient::stop_container(&c.id, t.min(u64::from(u32::MAX)) as u32)
-                        .map(|_| Resp::no_content())
+                        .map(|updated| {
+                            record_container_event("stop", &c.id, &c.name, &img, None);
+                            record_container_event(
+                                "die",
+                                &c.id,
+                                &c.name,
+                                &img,
+                                updated.exit_code.or(Some(0)),
+                            );
+                            Resp::no_content()
+                        })
                         .map_err(e500)
                 }
                 ("delete", _) => match SharedVmClient::remove_container(&c.id, force) {
-                    Ok(()) => Ok(Resp::no_content()),
+                    Ok(()) => {
+                        record_container_event("destroy", &c.id, &c.name, &img, None);
+                        Ok(Resp::no_content())
+                    }
                     Err(e) if e.contains("running") => Err(e409(e)),
                     Err(e) => Err(e500(e)),
                 },
@@ -362,12 +394,7 @@ fn frame_docker_logs(mut payload: Vec<u8>, tail: Option<usize>) -> Resp {
             payload.push(b'\n');
         }
     }
-    let mut framed = Vec::with_capacity(payload.len() + 64);
-    for c in payload.chunks(8192) {
-        let b = (c.len() as u32).to_be_bytes();
-        framed.extend_from_slice(&[1, 0, 0, 0, b[0], b[1], b[2], b[3]]);
-        framed.extend_from_slice(c);
-    }
+    let framed = encode_multiplexed_stream(1, &payload);
     Resp::text(200, "OK", "application/vnd.docker.raw-stream", framed)
 }
 

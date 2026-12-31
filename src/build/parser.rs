@@ -26,7 +26,7 @@ pub fn parse_dockerfile(text: &str) -> Result<Vec<DockerfileInstruction>, String
             "EXPOSE" => out.push(DockerfileInstruction::Expose(rest.to_owned())),
             "CMD" => out.push(DockerfileInstruction::Cmd(parse_command_spec(rest)?)),
             "ENTRYPOINT" => out.push(DockerfileInstruction::Entrypoint(parse_command_spec(rest)?)),
-            "LABEL" | "VOLUME" | "STOPSIGNAL" => {}
+            "LABEL" | "VOLUME" | "STOPSIGNAL" | "SHELL" | "HEALTHCHECK" => {}
             other => {
                 return Err(format!(
                     "Dockerfile line {line_no}: unsupported instruction '{other}'"
@@ -329,5 +329,20 @@ CMD ["cat /app/app.txt /app/stamp.txt"]
                 "cat /app/app.txt /app/stamp.txt".to_owned()
             ]))
         );
+    }
+
+    #[test]
+    fn accepts_shell_and_healthcheck_instructions() {
+        let df = r#"
+FROM alpine:latest
+SHELL ["/bin/sh", "-c"]
+HEALTHCHECK --interval=30s --timeout=3s CMD wget -qO- http://localhost/ || exit 1
+HEALTHCHECK NONE
+CMD ["echo", "ok"]
+"#;
+        let parsed = parse_dockerfile(df).unwrap();
+        assert_eq!(parsed.len(), 2);
+        assert!(matches!(parsed[0], DockerfileInstruction::From { .. }));
+        assert!(matches!(parsed[1], DockerfileInstruction::Cmd(_)));
     }
 }

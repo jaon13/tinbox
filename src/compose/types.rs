@@ -6,28 +6,61 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use super::health::{DependsOnCondition, HealthcheckConfig};
 use crate::container::StoredPortForward;
 use crate::virtio::vsock::PortForwardRule;
 use crate::vmm::VmmBackend;
+
+/// Build specification declared under a service's `build:` field.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ComposeBuildConfig {
+    pub context: PathBuf,
+    pub dockerfile: Option<PathBuf>,
+    pub args: Vec<(String, String)>,
+}
+
+/// Optional runtime flags passed to [`super::compose_up_with_options`].
+#[derive(Debug, Clone, Default)]
+pub struct ComposeUpOptions {
+    pub profiles: Vec<String>,
+}
 
 /// Parsed service definition from a `compose.yaml` file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ComposeService {
     pub name: String,
     pub image: String,
+    pub build: Option<ComposeBuildConfig>,
     pub command: Vec<String>,
     pub ports: Vec<PortForwardRule>,
     pub expose: Vec<u16>,
     pub depends_on: Vec<String>,
+    pub depends_on_conditions: BTreeMap<String, DependsOnCondition>,
     pub volumes: Vec<(PathBuf, String)>,
     pub environment: Vec<String>,
+    pub env_files: Vec<PathBuf>,
+    pub profiles: Vec<String>,
+    pub healthcheck: Option<HealthcheckConfig>,
     pub working_dir: Option<String>,
     pub cpus: Option<u32>,
     pub memory_mib: Option<u64>,
     pub backend: Option<VmmBackend>,
     pub shared_explicit: bool,
+    pub gpu: bool,
     pub enable_net: bool,
     pub restart: String,
+}
+
+impl ComposeService {
+    /// Returns the configured `depends_on` condition for `dep`, defaulting to
+    /// [`DependsOnCondition::ServiceStarted`].
+    #[must_use]
+    pub fn depends_on_condition(&self, dep: &str) -> DependsOnCondition {
+        self.depends_on_conditions
+            .get(dep)
+            .copied()
+            .unwrap_or(DependsOnCondition::ServiceStarted)
+    }
 }
 
 impl Default for ComposeService {
@@ -35,17 +68,23 @@ impl Default for ComposeService {
         Self {
             name: String::new(),
             image: String::new(),
+            build: None,
             command: Vec::new(),
             ports: Vec::new(),
             expose: Vec::new(),
             depends_on: Vec::new(),
+            depends_on_conditions: BTreeMap::new(),
             volumes: Vec::new(),
             environment: Vec::new(),
+            env_files: Vec::new(),
+            profiles: Vec::new(),
+            healthcheck: None,
             working_dir: None,
             cpus: None,
             memory_mib: None,
             backend: None,
             shared_explicit: false,
+            gpu: false,
             enable_net: false,
             restart: "no".to_owned(),
         }
@@ -56,6 +95,7 @@ impl Default for ComposeService {
 #[derive(Debug, Clone, Default)]
 pub struct ComposeFile {
     pub services: BTreeMap<String, ComposeService>,
+    pub volumes: Vec<String>,
 }
 
 /// Persisted service entry inside `.cache/stacks/<project>.json`.

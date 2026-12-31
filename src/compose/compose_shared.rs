@@ -1,5 +1,12 @@
 //! Shared OpenVMM VM orchestration helpers for `crate::compose`.
 
+mod gpu;
+
+pub use self::gpu::{
+    active_gpu_runtime_id, launch_gpu_service, list_gpu_containers, stop_and_remove_gpu_service,
+    write_gpu_service_logs, GPU_BACKEND_NAME,
+};
+
 use std::io::Write;
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -28,16 +35,21 @@ static SHARED_ID_COUNTER: AtomicU64 = AtomicU64::new(1);
 pub enum ComposeBackend {
     /// Run inside the persistent shared OpenVMM VM on `br0`.
     Shared,
+    /// Run inside the persistent HCS GPU-PV UtilityVM.
+    Gpu,
     /// Run inside a dedicated isolated MicroVM (`whpx` or `openvmm`).
     Isolated(VmmBackend),
 }
 
-/// Selects whether a compose service runs in the shared VM or an isolated MicroVM.
+/// Selects whether a compose service runs in the GPU VM, shared VM, or an isolated MicroVM.
 #[must_use]
 pub fn resolve_service_backend(
     shared_vm_cfg: &SharedVmConfig,
     svc: &ComposeService,
 ) -> ComposeBackend {
+    if svc.gpu {
+        return ComposeBackend::Gpu;
+    }
     if svc.shared_explicit {
         return ComposeBackend::Shared;
     }
@@ -325,17 +337,8 @@ pub fn write_shared_service_logs<W: Write>(
     out: &mut W,
 ) -> Result<(), String> {
     if !SharedVmClient::is_running() {
-        if follow {
-            return Err(format!(
-                "Cannot follow logs for '{}': shared VM is not running",
-                svc.service
-            ));
-        }
-        writeln!(out, "{} | [shared VM stopped]", svc.service)
-            .map_err(|e| format!("Compose log write error: {e}"))?;
-        return Ok(());
+        return write_stopped_vm_logs(svc, "shared", follow, out);
     }
-
     if follow {
         let mut printed_len = 0usize;
         loop {
@@ -353,9 +356,36 @@ pub fn write_shared_service_logs<W: Write>(
             }
         }
     }
+    write_static_service_logs(
+        svc,
+        SharedVmClient::get_logs(&svc.container_id, tail.unwrap_or(0)).map(|(_, d)| d),
+        out,
+    )
+}
 
-    match SharedVmClient::get_logs(&svc.container_id, tail.unwrap_or(0)) {
-        Ok((_, data)) => {
+pub(super) fn write_stopped_vm_logs<W: Write>(
+    svc: &StackServiceState,
+    label: &str,
+    follow: bool,
+    out: &mut W,
+) -> Result<(), String> {
+    if follow {
+        return Err(format!(
+            "Cannot follow logs for '{}': {label} VM is not running",
+            svc.service
+        ));
+    }
+    writeln!(out, "{} | [{label} VM stopped]", svc.service)
+        .map_err(|e| format!("Compose log write error: {e}"))
+}
+
+pub(super) fn write_static_service_logs<W: Write>(
+    svc: &StackServiceState,
+    res: Result<String, String>,
+    out: &mut W,
+) -> Result<(), String> {
+    match res {
+        Ok(data) => {
             for line in data.lines() {
                 writeln!(out, "{} | {line}", svc.service)
                     .map_err(|e| format!("Compose log write error: {e}"))?;
@@ -433,11 +463,24 @@ mod tests {
 
         let explicit_shared = ComposeService {
             shared_explicit: true,
-            ..default_svc
+            ..default_svc.clone()
         };
         assert_eq!(
             resolve_service_backend(&disabled, &explicit_shared),
             ComposeBackend::Shared
+        );
+
+        let gpu_svc = ComposeService {
+            gpu: true,
+            ..default_svc
+        };
+        assert_eq!(
+            resolve_service_backend(&enabled, &gpu_svc),
+            ComposeBackend::Gpu
+        );
+        assert_eq!(
+            resolve_service_backend(&disabled, &gpu_svc),
+            ComposeBackend::Gpu
         );
     }
 

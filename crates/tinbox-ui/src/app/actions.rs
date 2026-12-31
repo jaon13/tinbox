@@ -8,7 +8,7 @@ use std::time::Instant;
 use tinbox::settings::RemoteHostConfig;
 
 use crate::model::{
-    BuildImageForm, KernelForm, NewContainerForm, PaletteCommand, SharedVmStatusView,
+    BuildImageForm, GpuStatusView, KernelForm, NewContainerForm, PaletteCommand, SharedVmStatusView,
 };
 use crate::ops::{
     action_build_image, action_fetch_kernel, action_fetch_remote_snapshot, action_list_tags,
@@ -19,11 +19,21 @@ use crate::ops::{
     launch_detached_via_cli, locate_cli_binary, query_shared_vm_containers, query_shared_vm_status,
     run_exec_command, WorkerEvent,
 };
+use crate::ops_gpu::{
+    action_gpu_fetch_kernel, action_gpu_install_service, action_gpu_probe, action_gpu_stop_vm,
+    action_gpu_uninstall_service, is_gpu_broker_cached_live, lock_gpu_ui, spawn_gpu_poll,
+    GpuWorkerEvent,
+};
+use crate::ops_storage::{
+    action_create_volume, action_prune_system, action_remove_volume, lock_storage_ui,
+    spawn_storage_poll, StorageWorkerEvent,
+};
 use crate::win_shell::open_container_terminal;
 
 use super::WhpxGuiApp;
 
 type VmLifecycleOp = fn(&std::path::Path) -> Result<(String, Option<SharedVmStatusView>), String>;
+type GpuLifecycleOp = fn(&std::path::Path) -> Result<(String, Option<GpuStatusView>), String>;
 
 impl WhpxGuiApp {
     pub fn trigger_test_remote_host(&mut self, cfg: RemoteHostConfig) {
@@ -231,7 +241,7 @@ impl WhpxGuiApp {
         let flag = Arc::clone(&self.shared_vm_poll_inflight);
         std::thread::spawn(move || {
             let status = query_shared_vm_status(&root).unwrap_or_default();
-            let containers = if status.running {
+            let containers = if status.running || is_gpu_broker_cached_live() {
                 query_shared_vm_containers(&root)
             } else {
                 Vec::new()
@@ -241,6 +251,128 @@ impl WhpxGuiApp {
                 eprintln!("GUI shared VM poll channel closed: {send_err}");
             }
         });
+    }
+
+    /// Polls `tinbox.exe gpu status --json` off the UI thread without waking the GPU VM.
+    pub fn trigger_poll_gpu(&mut self) {
+        spawn_gpu_poll(&self.engine_root);
+    }
+
+    /// Polls storage usage and volumes off the UI thread without waking any VM.
+    pub fn trigger_poll_storage(&mut self) {
+        spawn_storage_poll(&self.engine_root);
+    }
+
+    fn spawn_storage_action<F>(&mut self, toast: String, op: F)
+    where
+        F: FnOnce(&std::path::Path) -> Result<String, String> + Send + 'static,
+    {
+        let tx = {
+            let mut ctrl = lock_storage_ui();
+            if ctrl.busy {
+                return;
+            }
+            ctrl.busy = true;
+            ctrl.sender()
+        };
+        self.set_toast(toast, false);
+        let root = self.engine_root.clone();
+        std::thread::spawn(move || {
+            let ev = match op(&root) {
+                Ok(text) => StorageWorkerEvent::ActionFinished {
+                    text,
+                    is_error: false,
+                    refresh: true,
+                },
+                Err(err) => StorageWorkerEvent::ActionFinished {
+                    text: err,
+                    is_error: true,
+                    refresh: false,
+                },
+            };
+            if let Err(send_err) = tx.send(ev) {
+                eprintln!("GUI storage action channel closed: {send_err}");
+            }
+        });
+    }
+
+    pub fn trigger_create_volume(&mut self, name: String, size_mib: u64) {
+        let msg = format!("Creating volume '{name}' ({size_mib} MiB)...");
+        self.spawn_storage_action(msg, move |root| action_create_volume(root, &name, size_mib));
+    }
+
+    pub fn trigger_remove_volume(&mut self, name: String, force: bool) {
+        let msg = format!("Removing volume '{name}'...");
+        self.spawn_storage_action(msg, move |root| action_remove_volume(root, &name, force));
+    }
+
+    pub fn trigger_prune_system(&mut self, include_volumes: bool) {
+        let msg = "Pruning unused resources...".to_owned();
+        self.spawn_storage_action(msg, move |root| action_prune_system(root, include_volumes));
+    }
+
+    fn spawn_gpu_lifecycle(&mut self, label: &str, op: GpuLifecycleOp, refresh: bool) {
+        let tx = {
+            let mut ctrl = lock_gpu_ui();
+            if ctrl.busy {
+                return;
+            }
+            ctrl.busy = true;
+            ctrl.sender()
+        };
+        self.set_toast(format!("{label}..."), false);
+        let root = self.engine_root.clone();
+        std::thread::spawn(move || {
+            let ev = match op(&root) {
+                Ok((text, status)) => GpuWorkerEvent::ActionFinished {
+                    text,
+                    is_error: false,
+                    status,
+                    refresh,
+                },
+                Err(err) => GpuWorkerEvent::ActionFinished {
+                    text: err,
+                    is_error: true,
+                    status: None,
+                    refresh: false,
+                },
+            };
+            if let Err(send_err) = tx.send(ev) {
+                eprintln!("GUI GPU action channel closed: {send_err}");
+            }
+        });
+    }
+
+    pub fn trigger_gpu_install_service(&mut self) {
+        self.spawn_gpu_lifecycle(
+            "Requesting TinboxGpuBroker install",
+            action_gpu_install_service,
+            true,
+        );
+    }
+
+    pub fn trigger_gpu_uninstall_service(&mut self) {
+        self.spawn_gpu_lifecycle(
+            "Requesting TinboxGpuBroker removal",
+            action_gpu_uninstall_service,
+            true,
+        );
+    }
+
+    pub fn trigger_gpu_fetch_kernel(&mut self) {
+        self.spawn_gpu_lifecycle(
+            "Fetching signed GPU-PV kernel",
+            action_gpu_fetch_kernel,
+            true,
+        );
+    }
+
+    pub fn trigger_gpu_probe(&mut self) {
+        self.spawn_gpu_lifecycle("Probing GPU-PV UtilityVM", action_gpu_probe, false);
+    }
+
+    pub fn trigger_gpu_stop_vm(&mut self) {
+        self.spawn_gpu_lifecycle("Stopping GPU-PV UtilityVM", action_gpu_stop_vm, true);
     }
 
     fn spawn_vm_lifecycle(&mut self, label: &str, op: VmLifecycleOp) {

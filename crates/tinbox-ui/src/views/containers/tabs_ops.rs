@@ -1,5 +1,8 @@
 //! Container detail operational tabs: `Stats`, `Logs`, `Exec`, and `Snapshot`.
 
+use std::path::Path;
+use std::process::Command;
+
 use eframe::egui::{self, Color32, CornerRadius, RichText, ScrollArea, Ui, Vec2};
 use tinbox::container::ContainerMeta;
 
@@ -164,13 +167,26 @@ pub(super) fn render_exec_tab(app: &mut WhpxGuiApp, ui: &mut Ui, ctr: &Container
         let resp = ui.add(
             egui::TextEdit::singleline(&mut app.exec_tab.command_input)
                 .hint_text(app.i18n.t("containers.exec_hint"))
-                .desired_width((ui.available_width() - 106.0).max(160.0)),
+                .desired_width((ui.available_width() - 252.0).max(120.0)),
         );
         let run_clicked = ui.button(format!("{} Run Exec", icons::PLAY)).clicked()
             || (resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
         if run_clicked && !app.exec_tab.command_input.trim().is_empty() {
             let cmd = app.exec_tab.command_input.trim().to_owned();
             app.trigger_exec(&ctr.id, cmd);
+        }
+        if ui
+            .button(format!(
+                "{} {}",
+                icons::TERMINAL_WINDOW,
+                app.i18n.t("containers.open_terminal")
+            ))
+            .clicked()
+        {
+            let cli = crate::ops::locate_cli_binary(&app.engine_root);
+            if let Err(err) = launch_container_terminal_window(&cli, &app.engine_root, &ctr.id) {
+                app.set_toast(err, true);
+            }
         }
     });
     ui.add_space(8.0);
@@ -259,4 +275,41 @@ pub(super) fn render_snapshot_tab(app: &mut WhpxGuiApp, ui: &mut Ui, ctr: &Conta
             app.trigger_save_snapshot(ctr.image.clone(), ctr.cpus, ctr.memory_mib);
         }
     });
+}
+
+/// Launches Windows Terminal (`wt.exe`) attached to `tinbox exec -it <id> -- sh`,
+/// falling back to `powershell.exe -NoExit` when `wt.exe` is unavailable on `PATH`.
+fn launch_container_terminal_window(
+    tinbox_exe: &Path,
+    engine_root: &Path,
+    container_id: &str,
+) -> Result<(), String> {
+    let exe_str = tinbox_exe.to_string_lossy().into_owned();
+    let wt_res = Command::new("wt.exe")
+        .current_dir(engine_root)
+        .args([
+            "-w",
+            "0",
+            "nt",
+            "--",
+            &exe_str,
+            "exec",
+            "-it",
+            container_id,
+            "--",
+            "sh",
+        ])
+        .spawn();
+    if wt_res.is_ok() {
+        return Ok(());
+    }
+    let ps_exe = exe_str.replace('\'', "''");
+    let ps_id = container_id.replace('\'', "''");
+    let ps_cmd = format!("& '{ps_exe}' exec -it '{ps_id}' -- sh");
+    Command::new("powershell.exe")
+        .current_dir(engine_root)
+        .args(["-NoExit", "-Command", &ps_cmd])
+        .spawn()
+        .map(|_child| ())
+        .map_err(|err| format!("Failed to launch terminal (wt.exe and powershell.exe): {err}"))
 }

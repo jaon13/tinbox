@@ -15,6 +15,7 @@ use crate::settings::load_settings;
 use crate::shared_vm::client::SharedVmClient;
 use crate::shared_vm::{rel_path_from_cache, windows_path_to_guest_bind};
 
+use super::events::record_container_event;
 use super::{e400, e409, e500, now_ms, str_vec, ApiRes, Mounts};
 
 static PENDING_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -230,7 +231,10 @@ pub(super) fn create_pending_shared(inp: SharedCreateInput<'_>) -> ApiRes {
         cpus,
         memory_mib,
     };
+    let created_name = rec.name.clone();
+    let created_image = rec.image.clone();
     save_pending(root, &rec).map_err(e500)?;
+    record_container_event("create", &id, &created_name, &created_image, None);
     Ok(Resp::json(
         201,
         "Created",

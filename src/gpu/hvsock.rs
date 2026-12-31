@@ -2,11 +2,16 @@
 
 use std::io::{self, Read, Write};
 use std::mem::size_of;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use tinbox_proto::{read_frame, write_frame, GuestRequest, GuestResponse, GUEST_RPC_VSOCK_PORT};
+use tinbox_proto::{
+    read_frame, write_frame, ExecSpec, GuestRequest, GuestResponse, EXEC_FRAME_DATA,
+    EXEC_FRAME_EXIT, GUEST_EXEC_VSOCK_PORT, GUEST_RPC_VSOCK_PORT, MAX_FRAME_LEN,
+};
+
+use crate::tty::RawTerminalGuard;
 
 const AF_HYPERV: i32 = 34;
 const SOCK_STREAM: i32 = 1;
@@ -193,6 +198,14 @@ impl HvSocketStream {
             let _ = unsafe { shutdown(self.sock, 2) };
         }
     }
+
+    /// Signals write-side shutdown (`SD_SEND = 1`) so the guest sees stdin EOF.
+    pub fn shutdown_write(&self) {
+        if self.sock != INVALID_SOCKET {
+            // SAFETY: `SD_SEND = 1` signals EOF on the send half of the owned socket.
+            let _ = unsafe { shutdown(self.sock, 1) };
+        }
+    }
 }
 
 impl Drop for HvSocketStream {
@@ -300,6 +313,131 @@ pub fn rpc_hvsock_call(
     let mut stream = connect_hvsock(vm_runtime_id, GUEST_RPC_VSOCK_PORT, timeout)?;
     write_frame(&mut stream, req).map_err(|e| format!("AF_HYPERV write_frame failed: {e}"))?;
     read_frame(&mut stream).map_err(|e| format!("AF_HYPERV read_frame failed: {e}"))
+}
+
+fn read_exact_hvsock(stream: &HvSocketStream, buf: &mut [u8]) -> Result<bool, String> {
+    let mut off = 0usize;
+    while off < buf.len() {
+        match stream.read_raw(&mut buf[off..]) {
+            Ok(0) => {
+                return if off == 0 {
+                    Ok(false)
+                } else {
+                    Err("AF_HYPERV exec stream EOF mid-frame".to_owned())
+                };
+            }
+            Ok(n) => off += n,
+            Err(err)
+                if err.kind() == io::ErrorKind::Interrupted
+                    || err.kind() == io::ErrorKind::TimedOut
+                    || err.raw_os_error() == Some(10060) =>
+            {
+                continue;
+            }
+            Err(err) => return Err(format!("AF_HYPERV exec recv failed: {err}")),
+        }
+    }
+    Ok(true)
+}
+
+/// Connects to `GUEST_EXEC_VSOCK_PORT` inside the HCS UtilityVM and runs `spec`.
+pub fn exec_hvsock(
+    vm_runtime_id: &str,
+    spec: &ExecSpec,
+    interactive: bool,
+    stream_stdout: bool,
+    connect_timeout: Duration,
+) -> Result<(String, i32), String> {
+    let stream = connect_hvsock(vm_runtime_id, GUEST_EXEC_VSOCK_PORT, connect_timeout)?;
+    let mut wire_spec = spec.clone();
+    wire_spec.interactive = interactive;
+    let payload =
+        serde_json::to_vec(&wire_spec).map_err(|e| format!("Failed serializing ExecSpec: {e}"))?;
+    stream
+        .write_all_raw(&(payload.len() as u32).to_be_bytes())
+        .map_err(|e| format!("AF_HYPERV exec header send failed: {e}"))?;
+    stream
+        .write_all_raw(&payload)
+        .map_err(|e| format!("AF_HYPERV exec spec send failed: {e}"))?;
+    stream.set_io_timeout(Duration::from_secs(2));
+
+    let _raw_guard = RawTerminalGuard::enter(spec.tty);
+    let arc = Arc::new(stream);
+    let stdin_thread = interactive.then(|| {
+        let writer = Arc::clone(&arc);
+        thread::spawn(move || {
+            let mut stdin = io::stdin().lock();
+            let mut buf = [0u8; 4096];
+            loop {
+                match stdin.read(&mut buf) {
+                    Ok(0) => {
+                        writer.shutdown_write();
+                        break;
+                    }
+                    Ok(n) => {
+                        if writer.write_all_raw(&buf[..n]).is_err() {
+                            break;
+                        }
+                    }
+                    Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(_) => {
+                        writer.shutdown_write();
+                        break;
+                    }
+                }
+            }
+        })
+    });
+
+    let mut captured = Vec::new();
+    let mut header = [0u8; 5];
+    let mut data_buf = Vec::new();
+    let mut exit_code: Option<i32> = None;
+    while read_exact_hvsock(&arc, &mut header)? {
+        let tag = header[0];
+        let len = u32::from_be_bytes([header[1], header[2], header[3], header[4]]) as usize;
+        if len > MAX_FRAME_LEN {
+            return Err(format!("AF_HYPERV exec frame too large: {len}"));
+        }
+        match tag {
+            EXEC_FRAME_DATA => {
+                if len == 0 {
+                    continue;
+                }
+                data_buf.resize(len, 0);
+                if !read_exact_hvsock(&arc, &mut data_buf)? {
+                    return Err("AF_HYPERV exec EOF inside data frame".to_owned());
+                }
+                if stream_stdout {
+                    let mut out = io::stdout().lock();
+                    if let Err(err) = out.write_all(&data_buf).and_then(|()| out.flush()) {
+                        eprintln!("exec stdout write error: {err}");
+                    }
+                }
+                captured.extend_from_slice(&data_buf);
+            }
+            EXEC_FRAME_EXIT => {
+                if len != 4 {
+                    return Err(format!("invalid AF_HYPERV exec exit frame length: {len}"));
+                }
+                let mut code_bytes = [0u8; 4];
+                if !read_exact_hvsock(&arc, &mut code_bytes)? {
+                    return Err("AF_HYPERV exec EOF inside exit frame".to_owned());
+                }
+                exit_code = Some(i32::from_be_bytes(code_bytes));
+                if arc.write_all_raw(&[1]).is_err() {
+                    // Peer may already be closing after sending EXEC_FRAME_EXIT.
+                }
+                break;
+            }
+            other => return Err(format!("unknown AF_HYPERV exec frame tag: {other}")),
+        }
+    }
+    drop(stdin_thread);
+    Ok((
+        String::from_utf8_lossy(&captured).into_owned(),
+        exit_code.unwrap_or(1),
+    ))
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 [package]
 name = "tinbox-proto"
-version = "0.4.1"
+version = "0.5.0"
 edition = "2021"
 description = "Cross-platform host/guest RPC, exec, and proxy wire protocol for Tinbox"
 license = "MIT OR Apache-2.0"

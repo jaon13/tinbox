@@ -5,6 +5,7 @@
 //! service over a SID-restricted Named Pipe (`\\.\pipe\tinbox_gpu_broker`).
 
 pub mod broker;
+pub mod cli_ops;
 pub mod hcn;
 pub mod hcs_ffi;
 pub mod hcs_schema;

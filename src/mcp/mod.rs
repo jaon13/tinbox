@@ -3,6 +3,7 @@
 
 pub mod handlers;
 pub mod prompts;
+pub mod sandbox_handlers;
 pub mod schema;
 
 use std::io::{self, BufRead, Write};
@@ -158,7 +159,7 @@ fn handle_request(engine_root: &Path, msg: &Value) -> Option<Value> {
                         "name": "tinbox",
                         "version": env!("CARGO_PKG_VERSION")
                     },
-                    "instructions": "Tinbox is a native Windows microVM container engine (Shared OpenVMM VM + isolated microVMs). Use tinbox_ps, tinbox_run, tinbox_exec, tinbox_logs, tinbox_images, tinbox_search_images, and tinbox_compose_* to inspect and manage containers. Built-in MCP workflow prompts (debug-container, deploy-compose, vm-health-check, choose-isolation-mode) and the companion Agent Skill (skills/tinbox/SKILL.md) document safe operating procedures."
+                    "instructions": "Tinbox is a native Windows microVM container engine (Shared OpenVMM VM + isolated microVMs). Use tinbox_ps, tinbox_run, tinbox_exec, tinbox_logs, tinbox_images, tinbox_search_images, tinbox_sandbox_list, tinbox_sandbox_run, and tinbox_compose_* to inspect and manage containers and AI sandboxes. Built-in MCP workflow prompts (debug-container, deploy-compose, vm-health-check, choose-isolation-mode) and the companion Agent Skill (skills/tinbox/SKILL.md) document safe operating procedures."
                 }),
             ))
         }
@@ -322,8 +323,8 @@ mod tests {
             false
         );
         assert_eq!(lines[1]["id"], 2);
-        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 14);
-        assert_eq!(lines[3]["result"]["resources"].as_array().unwrap().len(), 4);
+        assert_eq!(lines[2]["result"]["tools"].as_array().unwrap().len(), 17);
+        assert_eq!(lines[3]["result"]["resources"].as_array().unwrap().len(), 5);
         assert_eq!(lines[4]["result"]["contents"][0]["uri"], "tinbox://images");
         assert_eq!(lines[5]["result"]["prompts"].as_array().unwrap().len(), 4);
         assert!(lines[6]["result"]["messages"][0]["content"]["text"]

@@ -11,6 +11,11 @@ use crate::oci::store::LocalImageRecord;
 
 use super::vars::resolve_posix_workdir;
 
+#[path = "dockerignore.rs"]
+mod dockerignore;
+
+use dockerignore::DockerIgnore;
+
 fn resolve_confined_context_path(context_canon: &Path, rel_src: &str) -> Result<PathBuf, String> {
     let rel = Path::new(rel_src.trim_start_matches("./"));
     if rel.is_absolute() {
@@ -60,14 +65,27 @@ fn join_guest_path(base: &str, rel: &str) -> String {
     }
 }
 
+fn context_rel_posix(context_canon: &Path, path: &Path) -> String {
+    let Ok(rel) = path.strip_prefix(context_canon) else {
+        return String::new();
+    };
+    rel.to_string_lossy().replace('\\', "/")
+}
+
 fn collect_host_tree_entries(
+    context_canon: &Path,
+    ignore: &DockerIgnore,
     host_src: &Path,
     guest_dst: &str,
     out: &mut Vec<(String, ExtractedVfsEntry)>,
 ) -> Result<(), String> {
     let meta = fs::metadata(host_src)
         .map_err(|e| format!("Failed reading metadata for '{}': {e}", host_src.display()))?;
+    let rel_ctx = context_rel_posix(context_canon, host_src);
     if meta.is_file() {
+        if !rel_ctx.is_empty() && ignore.is_ignored(&rel_ctx, false) {
+            return Ok(());
+        }
         let data = fs::read(host_src)
             .map_err(|e| format!("Failed reading '{}': {e}", host_src.display()))?;
         let perm = guess_file_mode(host_src, &data);
@@ -85,6 +103,11 @@ fn collect_host_tree_entries(
         return Ok(());
     }
     if meta.is_dir() {
+        let dir_ignored = !rel_ctx.is_empty() && ignore.is_ignored(&rel_ctx, true);
+        if dir_ignored && !ignore.has_negations() {
+            return Ok(());
+        }
+        let start_len = out.len();
         let rel_dir = guest_dst.trim_start_matches('/').to_owned();
         if !rel_dir.is_empty() {
             out.push((
@@ -99,6 +122,7 @@ fn collect_host_tree_entries(
                 },
             ));
         }
+        let before_children = out.len();
         let entries = fs::read_dir(host_src)
             .map_err(|e| format!("Failed reading dir '{}': {e}", host_src.display()))?;
         let mut children: Vec<PathBuf> = entries.flatten().map(|e| e.path()).collect();
@@ -108,7 +132,11 @@ fn collect_host_tree_entries(
                 continue;
             };
             let child_guest = join_guest_path(guest_dst, name);
-            collect_host_tree_entries(&child, &child_guest, out)?;
+            collect_host_tree_entries(context_canon, ignore, &child, &child_guest, out)?;
+        }
+        // Drop an ignored directory entry if no negation rule rescued any child inside it.
+        if dir_ignored && out.len() == before_children {
+            out.truncate(start_len);
         }
     }
     Ok(())
@@ -121,6 +149,7 @@ pub(super) fn collect_host_copy_entries(
     workdir: &str,
     dst_builder: &ErofsBuilder,
 ) -> Result<Vec<(String, ExtractedVfsEntry)>, String> {
+    let ignore = DockerIgnore::load_for_context(context_canon);
     let resolved_dst = resolve_posix_workdir(workdir, dst);
     let dst_is_dir = dst.ends_with('/')
         || srcs.len() > 1
@@ -138,7 +167,7 @@ pub(super) fn collect_host_copy_entries(
         } else {
             resolved_dst.clone()
         };
-        collect_host_tree_entries(&host_src, &target_guest, &mut out)?;
+        collect_host_tree_entries(context_canon, &ignore, &host_src, &target_guest, &mut out)?;
     }
     Ok(out)
 }
@@ -471,5 +500,37 @@ mod tests {
         assert_eq!(k1, k2);
         assert_ne!(k1, k_user);
         assert_ne!(k1, k_env);
+    }
+
+    #[test]
+    fn host_copy_respects_dockerignore_and_negation() {
+        let ctx = std::env::temp_dir().join(format!("tinbox_di_copy_test_{}", std::process::id()));
+        if ctx.exists() {
+            fs::remove_dir_all(&ctx).unwrap();
+        }
+        fs::create_dir_all(ctx.join("logs")).unwrap();
+        fs::create_dir_all(ctx.join("src")).unwrap();
+        fs::write(
+            ctx.join(".dockerignore"),
+            "*.log\nlogs/\n!logs/keep.txt\n.dockerignore\n",
+        )
+        .unwrap();
+        fs::write(ctx.join("drop.log"), b"no").unwrap();
+        fs::write(ctx.join("logs/drop.txt"), b"no").unwrap();
+        fs::write(ctx.join("logs/keep.txt"), b"yes").unwrap();
+        fs::write(ctx.join("src/main.rs"), b"fn main() {}").unwrap();
+
+        let canon = fs::canonicalize(&ctx).unwrap();
+        let builder = ErofsBuilder::new();
+        let entries =
+            collect_host_copy_entries(&canon, &[".".to_owned()], "/app", "/", &builder).unwrap();
+        let paths: Vec<&str> = entries.iter().map(|(p, _)| p.as_str()).collect();
+        assert!(paths.contains(&"app/src/main.rs"));
+        assert!(paths.contains(&"app/logs/keep.txt"));
+        assert!(!paths.contains(&"app/drop.log"));
+        assert!(!paths.contains(&"app/logs/drop.txt"));
+        assert!(!paths.contains(&"app/.dockerignore"));
+
+        fs::remove_dir_all(&ctx).unwrap();
     }
 }

@@ -186,6 +186,45 @@ fn default_shared_vm_idle_secs() -> u64 {
     300
 }
 
+fn default_proxy_domain_suffix() -> String {
+    "tinbox.local".to_owned()
+}
+
+fn default_proxy_http_port() -> u16 {
+    8080
+}
+
+fn default_proxy_https_port() -> u16 {
+    8443
+}
+
+/// Configuration for the local `*.tinbox.local` HTTP/HTTPS reverse proxy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProxyConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_proxy_domain_suffix")]
+    pub domain_suffix: String,
+    #[serde(default = "default_proxy_http_port")]
+    pub http_port: u16,
+    #[serde(default = "default_proxy_https_port")]
+    pub https_port: u16,
+    #[serde(default)]
+    pub auto_hosts: bool,
+}
+
+impl Default for ProxyConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            domain_suffix: default_proxy_domain_suffix(),
+            http_port: default_proxy_http_port(),
+            https_port: default_proxy_https_port(),
+            auto_hosts: false,
+        }
+    }
+}
+
 /// Configuration for the persistent shared OpenVMM Linux VM.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedVmConfig {
@@ -254,6 +293,8 @@ pub struct TinboxSettings {
     pub net_tuning: NetTuningConfig,
     #[serde(default)]
     pub shared_vm: SharedVmConfig,
+    #[serde(default)]
+    pub proxy: ProxyConfig,
 }
 
 impl Default for TinboxSettings {
@@ -271,6 +312,7 @@ impl Default for TinboxSettings {
             remote_hosts: Vec::new(),
             net_tuning: NetTuningConfig::default(),
             shared_vm: SharedVmConfig::default(),
+            proxy: ProxyConfig::default(),
         }
     }
 }
@@ -393,6 +435,13 @@ mod tests {
                 memory_mib: 4096,
                 idle_shutdown_secs: 600,
             },
+            proxy: ProxyConfig {
+                enabled: true,
+                domain_suffix: "dev.local".to_owned(),
+                http_port: 8088,
+                https_port: 8448,
+                auto_hosts: true,
+            },
         };
 
         save_settings(&root, &custom).unwrap();
@@ -424,6 +473,12 @@ mod tests {
         assert!(partial.remote_hosts.is_empty());
         assert_eq!(partial.net_tuning, NetTuningConfig::default());
         assert_eq!(partial.shared_vm, SharedVmConfig::default());
+        assert_eq!(partial.proxy, ProxyConfig::default());
+        assert!(!partial.proxy.enabled);
+        assert_eq!(partial.proxy.domain_suffix, "tinbox.local");
+        assert_eq!(partial.proxy.http_port, 8080);
+        assert_eq!(partial.proxy.https_port, 8443);
+        assert!(!partial.proxy.auto_hosts);
         assert!(partial.shared_vm.enabled);
         assert_eq!(partial.shared_vm.cpus, None);
         assert_eq!(partial.shared_vm.memory_mib, 2048);

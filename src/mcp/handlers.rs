@@ -9,6 +9,9 @@ use serde_json::{json, Value};
 
 use crate::compose::{compose_down, compose_ps, compose_up, sanitize_project_name, StackStore};
 use crate::container::{remove_container, stop_container, ContainerStore};
+use crate::gpu::cli_ops::{
+    gpu_status_json, list_gpu_containers, try_gpu_mcp_control, try_gpu_mcp_logs,
+};
 use crate::oci::ensure::ensure_image_erofs;
 use crate::oci::search::{list_registry_tags, search_registry};
 use crate::oci::store::ImageStore;
@@ -22,6 +25,7 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub fn dispatch_tool(engine_root: &Path, name: &str, args: &Value) -> Result<Value, String> {
     match name {
         "tinbox_vm_status" => handle_vm_status(),
+        "tinbox_gpu_status" => gpu_status_json(engine_root),
         "tinbox_vm_control" => handle_vm_control(engine_root, args),
         "tinbox_ps" => handle_ps(
             engine_root,
@@ -38,6 +42,8 @@ pub fn dispatch_tool(engine_root: &Path, name: &str, args: &Value) -> Result<Val
         "tinbox_compose_ps" => handle_compose_ps(engine_root, args),
         "tinbox_compose_up" => handle_compose_up(engine_root, args),
         "tinbox_compose_down" => handle_compose_down(engine_root, args),
+        "tinbox_sandbox_list" => super::sandbox_handlers::handle_sandbox_list(engine_root),
+        "tinbox_sandbox_run" => super::sandbox_handlers::handle_sandbox_run(engine_root, args),
         other => Err(format!("Unknown MCP tool '{other}'")),
     }
 }
@@ -46,6 +52,7 @@ pub fn dispatch_tool(engine_root: &Path, name: &str, args: &Value) -> Result<Val
 pub fn read_resource(engine_root: &Path, uri: &str) -> Result<Value, String> {
     match uri {
         "tinbox://status" => handle_vm_status(),
+        "tinbox://gpu" => gpu_status_json(engine_root),
         "tinbox://containers" => handle_ps(engine_root, true),
         "tinbox://images" => handle_images(engine_root),
         "tinbox://stacks" => handle_compose_ps(engine_root, &json!({})),
@@ -162,16 +169,14 @@ fn handle_ps(engine_root: &Path, show_all: bool) -> Result<Value, String> {
             }
         }
     }
+    let gpu = list_gpu_containers(show_all);
     let store = ContainerStore::from_engine_root(engine_root);
     let isolated: Vec<_> = store
         .list_reconciled()?
         .into_iter()
         .filter(|m| show_all || m.status.eq_ignore_ascii_case("running"))
         .collect();
-    Ok(json!({
-        "shared_vm": shared,
-        "isolated": isolated
-    }))
+    Ok(json!({ "shared_vm": shared, "gpu_vm": gpu, "isolated": isolated }))
 }
 
 fn tail_lines(text: &str, max_lines: usize) -> String {
@@ -199,6 +204,9 @@ fn handle_logs(engine_root: &Path, args: &Value) -> Result<Value, String> {
                 }));
             }
         }
+    }
+    if let Some(res) = try_gpu_mcp_logs(query, tail) {
+        return res;
     }
     let store = ContainerStore::from_engine_root(engine_root);
     let meta = store.resolve(query)?;
@@ -274,6 +282,9 @@ fn handle_run(engine_root: &Path, args: &Value) -> Result<Value, String> {
     }
     if isolate {
         argv.push("--isolate".to_owned());
+    }
+    if args.get("gpu").and_then(Value::as_bool).unwrap_or(false) {
+        argv.push("--gpu".to_owned());
     }
     if let Some(name) = args
         .get("name")
@@ -363,6 +374,9 @@ fn handle_container_control(engine_root: &Path, args: &Value) -> Result<Value, S
                 };
             }
         }
+    }
+    if let Some(res) = try_gpu_mcp_control(query, action, force) {
+        return res;
     }
     let store = ContainerStore::from_engine_root(engine_root);
     let meta = store.resolve(query)?;
