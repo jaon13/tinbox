@@ -201,7 +201,7 @@ jobs:
 
           $outName = "tinbox-$tag-x86_64-pc-windows-msvc-tinpack-setup.exe"
           $outExe = Join-Path $PWD "dist/$outName"
-          & $tinpackExe build --manifest $ciManifest --stub $stubExe --out $outExe
+          & $tinpackExe build --manifest $ciManifest --stub $stubExe --out $outExe --level 19
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path $outExe)) {
             throw "tinpack build failed (exit $LASTEXITCODE)"
           }
