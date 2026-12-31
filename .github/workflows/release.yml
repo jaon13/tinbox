@@ -165,11 +165,22 @@ jobs:
           $appVer = $tag.TrimStart('v', 'V')
           $repoPosix = $PWD.Path.Replace('\', '/')
           $tpDir = Join-Path $env:RUNNER_TEMP "tinpack-cli"
-          $tpZip = Join-Path $env:RUNNER_TEMP "tinpack-v0.1.0.zip"
+          $tpZip = Join-Path $env:RUNNER_TEMP "tinpack-latest.zip"
           if (Test-Path $tpDir) { Remove-Item -Recurse -Force $tpDir }
           New-Item -ItemType Directory -Force -Path $tpDir | Out-Null
 
           $tpUrl = "https://github.com/jaon13/tinpack/releases/download/v0.1.0/tinpack-v0.1.0-x86_64-pc-windows-msvc.zip"
+          try {
+            $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/jaon13/tinpack/releases/latest" `
+              -Headers @{ "Accept" = "application/vnd.github+json"; "User-Agent" = "tinbox-release-ci" } `
+              -TimeoutSec 20
+            $asset = $rel.assets | Where-Object { $_.name -like "*-x86_64-pc-windows-msvc.zip" } | Select-Object -First 1
+            if ($asset -and $asset.browser_download_url) {
+              $tpUrl = $asset.browser_download_url
+            }
+          } catch {
+            Write-Host "WARNING: Failed querying latest TinPack release ($_); falling back to v0.1.0."
+          }
           Write-Host "Downloading TinPack CLI from $tpUrl..."
           Invoke-WebRequest -Uri $tpUrl -OutFile $tpZip -UseBasicParsing
           Expand-Archive -Path $tpZip -DestinationPath $tpDir -Force
@@ -182,7 +193,7 @@ jobs:
 
           $rawToml = Get-Content -Path "packaging/tinpack/tinpack.toml" -Raw -Encoding utf8
           $rawToml = [regex]::Replace($rawToml, '(?m)^version\s*=\s*"[^"]*"', "version = `"$appVer`"")
-          $rawToml = [regex]::Replace($rawToml, '(?m)^arp_icon\s*=\s*"[^"]*"', "arp_icon = `"$repoPosix/assets/icons/tinbox.ico`"")
+          $rawToml = [regex]::Replace($rawToml, '(?m)^icon\s*=\s*"[^"]*"', "icon = `"$repoPosix/assets/icons/tinbox.ico`"")
           $rawToml = [regex]::Replace($rawToml, '(?m)^logo\s*=\s*"[^"]*"', "logo = `"$repoPosix/crates/tinbox-ui/assets/icons/tinbox-64.png`"")
           $rawToml = [regex]::Replace($rawToml, '(?m)^source\s*=\s*"[^"]*"', "source = `"$repoPosix/dist/tinbox-$tag-x86_64-pc-windows-msvc`"")
           $ciManifest = Join-Path $PWD "dist/tinpack-ci.toml"

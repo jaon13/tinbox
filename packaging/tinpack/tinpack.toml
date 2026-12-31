@@ -14,7 +14,7 @@ default_scope = "per_user"
 default_dir_per_user = "${scope_local_app_data}\\Programs\\Tinbox"
 default_dir_per_machine = "${scope_program_files}\\Tinbox"
 launch_exe = "tinbox-ui.exe"
-arp_icon = "../../assets/icons/tinbox.ico"
+arp_icon = "${install_dir}\\tinbox-ui.exe"
 single_instance_mutex = "Local\\TinboxTinPackSetup"
 
 [ui]
@@ -27,6 +27,7 @@ auto_collapse_on_run = true
 [branding]
 accent_color = "#10B981"
 theme = "system"
+icon = "../../assets/icons/tinbox.ico"
 logo = "../../crates/tinbox-ui/assets/icons/tinbox-64.png"
 
 [i18n]
