@@ -160,12 +160,27 @@ pub enum GuestRequest {
     Ping,
     Info,
     RunContainer(ContainerSpec),
-    StopContainer { id: String, timeout_secs: u32 },
-    RemoveContainer { id: String, force: bool },
+    StopContainer {
+        id: String,
+        timeout_secs: u32,
+    },
+    RemoveContainer {
+        id: String,
+        force: bool,
+    },
     ListContainers,
-    InspectContainer { id: String },
-    GetLogs { id: String, tail: usize },
-    DnsUpdate { entries: Vec<(String, String)> },
+    InspectContainer {
+        id: String,
+    },
+    GetLogs {
+        id: String,
+        tail: usize,
+        #[serde(default)]
+        offset: Option<u64>,
+    },
+    DnsUpdate {
+        entries: Vec<(String, String)>,
+    },
     Shutdown,
 }
 
@@ -176,7 +191,12 @@ pub enum GuestResponse {
     Info(GuestVmInfo),
     Container(GuestContainerInfo),
     Containers(Vec<GuestContainerInfo>),
-    Logs { id: String, data: String },
+    Logs {
+        id: String,
+        data: String,
+        #[serde(default)]
+        next_offset: u64,
+    },
     Ok,
     Error(String),
 }
@@ -305,6 +325,7 @@ mod tests {
             GuestRequest::GetLogs {
                 id: "ctr-001".to_string(),
                 tail: 200,
+                offset: Some(128),
             },
             GuestRequest::DnsUpdate {
                 entries: vec![("db".to_string(), "172.20.0.11".to_string())],
@@ -398,5 +419,30 @@ mod tests {
         let encoded = serde_json::to_string(&with_gpu).unwrap();
         let decoded: ContainerSpec = serde_json::from_str(&encoded).unwrap();
         assert!(decoded.gpu);
+    }
+
+    #[test]
+    fn logs_offset_fields_default_when_omitted() {
+        let req_json = r#"{"type":"GetLogs","payload":{"id":"c1","tail":50}}"#;
+        let req: GuestRequest = serde_json::from_str(req_json).unwrap();
+        assert_eq!(
+            req,
+            GuestRequest::GetLogs {
+                id: "c1".to_string(),
+                tail: 50,
+                offset: None,
+            }
+        );
+
+        let resp_json = r#"{"type":"Logs","payload":{"id":"c1","data":"hi\n"}}"#;
+        let resp: GuestResponse = serde_json::from_str(resp_json).unwrap();
+        assert_eq!(
+            resp,
+            GuestResponse::Logs {
+                id: "c1".to_string(),
+                data: "hi\n".to_string(),
+                next_offset: 0,
+            }
+        );
     }
 }

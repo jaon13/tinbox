@@ -111,7 +111,7 @@ pub fn build_initrd_bytes(guestd_bytes: &[u8]) -> Result<Vec<u8>, String> {
 fn compute_stamp(guestd_bytes: &[u8]) -> String {
     let mut hasher = Sha256::new();
     hasher.update(guestd_bytes);
-    hasher.update(b"\ngpu_vm_initrd_v7_cpio\n");
+    hasher.update(b"\ngpu_vm_initrd_v8_cpio\n");
     format!("{:x}", hasher.finalize())
 }
 

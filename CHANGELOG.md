@@ -2,6 +2,18 @@
 
 All notable changes to `tinbox` and `tinbox-ui` are documented in this file.
 
+## [0.4.1] - 2026-12-31
+
+### Performance
+- **Incremental GPU log streaming (`tinbox-proto`, `tinbox-guestd`, `src/gpu/run/stream.rs`)**: Added optional byte-offset fields (`GetLogs.offset` / `Logs.next_offset`) with backward-compatible `#[serde(default)]` decoding, replacing O(N²) full-log polling with O(N) chunked reads (up to 4 MiB per chunk).
+- **Automatic GPU UtilityVM idle shutdown (`src/gpu/broker/`)**: Added a condition-variable-backed idle reaper matching Shared VM behavior (`shared_vm.idle_shutdown_secs`, overridable via `TINBOX_GPU_IDLE_SECS`; `0` disables).
+
+### Fixed
+- **Spurious `del_link vh-*` warnings (`crates/tinbox-guestd/src/oci.rs`, `oci_helpers.rs`)**: Stored `veth_host` as `Option<String>` so direct `eth0` fallback containers skip bridge veth deletion on removal.
+
+### Changed
+- **Zero-FAIL modularization (`src/gpu/{broker,hcn,run}/`, `crates/tinbox-guestd/src/{plan9,oci_helpers}.rs`)**: Split all 5 files exceeding 450 production lines into cohesive modules and replaced broker loopback test `thread::sleep` calls with `mpsc` readiness signaling (**CodeXray 0 FAIL** across the repository).
+
 ## [0.4.0] - 2026-12-31
 
 ### Added

@@ -1,33 +1,30 @@
-//! Host runner for `tinbox run --gpu` containers inside the persistent HCS GPU-PV UtilityVM.
+//! Host runner for `tinbox run --gpu` containers inside the persistent HCS UtilityVM.
 
-use std::io::{Read, Write};
-use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpListener, TcpStream};
+mod port_fwd;
+mod stream;
+
+use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use tinbox_proto::{
-    encode_proxy_header, BindMountSpec, ContainerSpec, GuestRequest, GuestResponse, PortSpec,
-    ScsiMountSpec, GUEST_PROXY_VSOCK_PORT,
+use tinbox_proto::{ContainerSpec, GuestRequest, GuestResponse, PortSpec, ScsiMountSpec};
+
+use self::port_fwd::GpuPortForwardGuard;
+use self::stream::{
+    follow_gpu_container, resolve_gpu_mounts, wait_for_guest_ping, PendingScsiMount,
 };
-
 use super::broker::{call_default_broker, GpuBrokerRequest, GpuBrokerResponse};
 use super::detect_gpu_env;
-use super::hvsock::{connect_hvsock, rpc_hvsock_call};
+use super::hvsock::rpc_hvsock_call;
 use super::initrd::ensure_gpu_vm_initrd;
-use super::vhdx::{ensure_dynamic_vhdx, gpu_volume_vhdx_path, DEFAULT_GPU_VOLUME_SIZE_GIB};
 use crate::oci::store::LocalImageRecord;
-use crate::shared_vm::{fixed_host_drives, rel_path_from_cache, windows_path_to_guest_bind};
+use crate::shared_vm::{fixed_host_drives, rel_path_from_cache};
 use crate::tty::query_console_size;
 use crate::virtio::vsock::PortForwardRule;
-use crate::volume::VolumeStore;
 
 const GUEST_BOOT_TIMEOUT: Duration = Duration::from_secs(20);
 const RPC_TIMEOUT: Duration = Duration::from_secs(30);
-const RELAY_BUF_SIZE: usize = 64 * 1024;
 
 /// Options for executing a container inside the HCS UtilityVM (optionally with GPU-PV).
 #[derive(Debug, Clone)]
@@ -55,266 +52,11 @@ pub struct GpuRunOptions {
     pub enable_gpu: bool,
 }
 
-struct GpuPortForwardGuard {
-    entries: Vec<(SocketAddr, Arc<AtomicBool>, Option<JoinHandle<()>>)>,
-}
-
-impl GpuPortForwardGuard {
-    fn start(
-        runtime_id: &str,
-        container_ip: Ipv4Addr,
-        rules: &[PortForwardRule],
-    ) -> Result<Self, String> {
-        let mut entries = Vec::with_capacity(rules.len());
-        let ip_octets = container_ip.octets();
-        for rule in rules {
-            let listener = TcpListener::bind(("127.0.0.1", rule.host_port)).map_err(|e| {
-                format!(
-                    "Failed binding GPU port forward 127.0.0.1:{}: {e}",
-                    rule.host_port
-                )
-            })?;
-            let local_addr = listener
-                .local_addr()
-                .map_err(|e| format!("Failed reading bound port addr: {e}"))?;
-            let stop = Arc::new(AtomicBool::new(false));
-            let stop_bg = Arc::clone(&stop);
-            let rt_id = runtime_id.to_owned();
-            let guest_port = rule.guest_port;
-            let handle = thread::spawn(move || {
-                for incoming in listener.incoming() {
-                    if stop_bg.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let Ok(tcp) = incoming else {
-                        continue;
-                    };
-                    let rt_conn = rt_id.clone();
-                    let _relay = thread::spawn(move || {
-                        relay_tcp_to_hvsock(tcp, &rt_conn, ip_octets, guest_port);
-                    });
-                }
-            });
-            entries.push((local_addr, stop, Some(handle)));
-        }
-        Ok(Self { entries })
-    }
-}
-
-impl Drop for GpuPortForwardGuard {
-    fn drop(&mut self) {
-        for (addr, stop, handle) in &mut self.entries {
-            stop.store(true, Ordering::SeqCst);
-            if let Err(e) = TcpStream::connect_timeout(addr, Duration::from_millis(120)) {
-                if e.kind() != std::io::ErrorKind::ConnectionRefused {
-                    eprintln!("[gpu-run] port forward wake {addr}: {e}");
-                }
-            }
-            if let Some(h) = handle.take() {
-                if h.join().is_err() {
-                    eprintln!("[gpu-run] port forward thread panicked for {addr}");
-                }
-            }
-        }
-    }
-}
-
-fn relay_tcp_to_hvsock(
-    mut tcp_rd: TcpStream,
-    runtime_id: &str,
-    ip_octets: [u8; 4],
-    guest_port: u16,
-) {
-    let Ok(hvs) = connect_hvsock(runtime_id, GUEST_PROXY_VSOCK_PORT, Duration::from_secs(5)) else {
-        return;
-    };
-    let hdr = encode_proxy_header(ip_octets, guest_port);
-    if hvs.write_all_raw(&hdr).is_err() {
-        return;
-    }
-    let Ok(mut tcp_wr) = tcp_rd.try_clone() else {
-        return;
-    };
-    let hvs = Arc::new(hvs);
-    let hvs_in = Arc::clone(&hvs);
-    let t_up = thread::spawn(move || {
-        let mut buf = [0u8; RELAY_BUF_SIZE];
-        loop {
-            match tcp_rd.read(&mut buf) {
-                Ok(0) | Err(_) => break,
-                Ok(n) => {
-                    if hvs_in.write_all_raw(&buf[..n]).is_err() {
-                        break;
-                    }
-                }
-            }
-        }
-        hvs_in.shutdown_both();
-    });
-    let mut buf = [0u8; RELAY_BUF_SIZE];
-    loop {
-        match hvs.read_raw(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                if tcp_wr.write_all(&buf[..n]).is_err() {
-                    break;
-                }
-            }
-        }
-    }
-    let _sh = tcp_wr.shutdown(Shutdown::Both);
-    hvs.shutdown_both();
-    if t_up.join().is_err() {
-        eprintln!("[gpu-run] tcp->hvsock relay thread panicked");
-    }
-}
-
-struct PendingScsiMount {
-    vol_name: String,
-    vhdx_path: PathBuf,
-    container_path: String,
-}
-
-fn resolve_gpu_mounts(
-    engine_root: &Path,
-    volumes: &[(PathBuf, String)],
-) -> Result<(Vec<BindMountSpec>, Vec<PendingScsiMount>), String> {
-    let mut bind_mounts = Vec::new();
-    let mut pending_scsi = Vec::new();
-    for (host_part, guest_dir) in volumes {
-        let host_str = host_part.to_string_lossy();
-        if VolumeStore::is_named_volume_token(&host_str) {
-            VolumeStore::validate_name(&host_str)?;
-            let vhdx_path = gpu_volume_vhdx_path(engine_root, &host_str);
-            ensure_dynamic_vhdx(&vhdx_path, DEFAULT_GPU_VOLUME_SIZE_GIB)?;
-            pending_scsi.push(PendingScsiMount {
-                vol_name: host_str.into_owned(),
-                vhdx_path,
-                container_path: guest_dir.clone(),
-            });
-            continue;
-        }
-        let host_guest_path = windows_path_to_guest_bind(host_part)?;
-        bind_mounts.push(BindMountSpec {
-            host_guest_path,
-            container_path: guest_dir.clone(),
-            readonly: false,
-        });
-    }
-    Ok((bind_mounts, pending_scsi))
-}
-
 fn generate_container_id() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
     format!("gpu-{:08x}{:04x}", nanos as u32, std::process::id() as u16)
-}
-
-fn format_console_tail(console_log_path: &Path) -> String {
-    let Ok(bytes) = std::fs::read(console_log_path) else {
-        return String::new();
-    };
-    if bytes.is_empty() {
-        return String::new();
-    }
-    let text = String::from_utf8_lossy(&bytes);
-    let lines: Vec<&str> = text.lines().collect();
-    let start = lines.len().saturating_sub(25);
-    format!(
-        "\n--- last console output ({}) ---\n{}",
-        console_log_path.display(),
-        lines[start..].join("\n")
-    )
-}
-
-fn wait_for_guest_ping(
-    runtime_id: &str,
-    timeout: Duration,
-    console_log_path: &Path,
-) -> Result<(), String> {
-    let deadline = Instant::now() + timeout;
-    loop {
-        match rpc_hvsock_call(runtime_id, &GuestRequest::Ping, Duration::from_secs(2)) {
-            Ok(GuestResponse::Pong) => return Ok(()),
-            Ok(other) => {
-                if Instant::now() >= deadline {
-                    return Err(format!(
-                        "Unexpected guest response waiting for Pong: {other:?}{}",
-                        format_console_tail(console_log_path)
-                    ));
-                }
-            }
-            Err(e) => {
-                if Instant::now() >= deadline {
-                    return Err(format!(
-                        "GPU guest daemon did not respond on AF_HYPERV: {e}{}",
-                        format_console_tail(console_log_path)
-                    ));
-                }
-            }
-        }
-        thread::sleep(Duration::from_millis(100));
-    }
-}
-
-fn follow_gpu_container(runtime_id: &str, id: &str, stream_logs: bool) -> i32 {
-    let mut printed_len = 0usize;
-    loop {
-        if stream_logs {
-            if let Ok(GuestResponse::Logs { data, .. }) = rpc_hvsock_call(
-                runtime_id,
-                &GuestRequest::GetLogs {
-                    id: id.to_owned(),
-                    tail: 0,
-                },
-                Duration::from_secs(5),
-            ) {
-                if data.len() > printed_len {
-                    let mut out = std::io::stdout().lock();
-                    if let Err(err) = out
-                        .write_all(&data.as_bytes()[printed_len..])
-                        .and_then(|()| out.flush())
-                    {
-                        eprintln!("stdout write error: {err}");
-                    }
-                    printed_len = data.len();
-                }
-            }
-        }
-        match rpc_hvsock_call(
-            runtime_id,
-            &GuestRequest::InspectContainer { id: id.to_owned() },
-            Duration::from_secs(5),
-        ) {
-            Ok(GuestResponse::Container(info)) if info.status != "running" => {
-                if stream_logs {
-                    if let Ok(GuestResponse::Logs { data, .. }) = rpc_hvsock_call(
-                        runtime_id,
-                        &GuestRequest::GetLogs {
-                            id: id.to_owned(),
-                            tail: 0,
-                        },
-                        Duration::from_secs(5),
-                    ) {
-                        if data.len() > printed_len {
-                            let mut out = std::io::stdout().lock();
-                            if let Err(err) = out
-                                .write_all(&data.as_bytes()[printed_len..])
-                                .and_then(|()| out.flush())
-                            {
-                                eprintln!("stdout write error: {err}");
-                            }
-                        }
-                    }
-                }
-                return info.exit_code.unwrap_or(0);
-            }
-            Ok(GuestResponse::Container(_)) => {}
-            _ => return 1,
-        }
-        thread::sleep(Duration::from_millis(80));
-    }
 }
 
 /// Ensures the HCS GPU-PV UtilityVM is running and executes `opts` inside it.

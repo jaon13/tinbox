@@ -1,7 +1,7 @@
 use crate::dns::{self, DnsTable};
 use crate::init::LOGS_ROOT;
-use crate::netlink;
 use crate::oci_caps::{compute_cap_mask, parse_rlimits, resolve_user};
+use crate::oci_helpers::{cleanup_container_resources, inject_gpu_env, read_logs_incremental};
 use crate::oci_launch::{
     attach_container_veth, find_path_env, load_image_config, merge_argv, merge_env,
     run_intermediate_child, setup_cgroup, ChildLaunchCfg,
@@ -11,14 +11,10 @@ use crate::sys::{
     self, close_fd, cstr, current_time_ms, decode_wait_status, kill_pid, last_err, O_CLOEXEC,
     O_CREAT, O_WRONLY, SIGKILL, SIGTERM,
 };
-use crate::sys_fs::{
-    make_pipe, mkdir_p, read_exact_fd, read_file_tail, write_all_fd, write_file_str,
-};
+use crate::sys_fs::{make_pipe, mkdir_p, read_exact_fd, write_all_fd, write_file_str};
 use std::collections::HashMap;
 use std::ffi::CString;
-use std::fs;
 use std::net::Ipv4Addr;
-use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -29,7 +25,7 @@ struct ContainerRecord {
     ip: Ipv4Addr,
     host_pid: Option<i32>,
     ns_pid: Option<i32>,
-    veth_host: String,
+    veth_host: Option<String>,
     cgroup_dir: String,
     log_path: String,
     mounts: ContainerMounts,
@@ -108,7 +104,12 @@ impl ContainerManager {
             .ok_or_else(|| format!("container {} has no namespace pid", rec.info.id))
     }
 
-    pub fn get_logs(&self, query: &str, tail: usize) -> Result<(String, String), String> {
+    pub fn get_logs(
+        &self,
+        query: &str,
+        tail: usize,
+        offset: Option<u64>,
+    ) -> Result<(String, String, u64), String> {
         let (id, log_path) = {
             let guard = self
                 .state
@@ -118,8 +119,8 @@ impl ContainerManager {
                 .ok_or_else(|| format!("container not found: {query}"))?;
             (rec.info.id.clone(), rec.log_path.clone())
         };
-        let data = read_file_tail(&log_path, tail)?;
-        Ok((id, data))
+        let (data, next_offset) = read_logs_incremental(&log_path, tail, offset)?;
+        Ok((id, data, next_offset))
     }
 
     pub fn on_child_exit(&self, exited_pid: i32, wait_status: i32) {
@@ -331,7 +332,7 @@ impl ContainerManager {
                     ip,
                     host_pid: Some(host_pid),
                     ns_pid,
-                    veth_host,
+                    veth_host: has_bridge.then_some(veth_host),
                     cgroup_dir,
                     log_path,
                     mounts,
@@ -399,22 +400,12 @@ impl ContainerManager {
         };
         if let Some(rec) = rec {
             dns::remove_aliases(&self.dns, &rec.dns_names);
-            if let Err(e) = netlink::del_link(&rec.veth_host) {
-                eprintln!("[guestd] del_link {}: {e}", rec.veth_host);
-            }
-            cleanup_mounts(&rec.mounts);
-            if !rec.cgroup_dir.is_empty() {
-                if let Err(e) = fs::remove_dir(&rec.cgroup_dir) {
-                    if Path::new(&rec.cgroup_dir).exists() {
-                        eprintln!("[guestd] rmdir {}: {e}", rec.cgroup_dir);
-                    }
-                }
-            }
-            if let Err(e) = fs::remove_file(&rec.log_path) {
-                if Path::new(&rec.log_path).exists() {
-                    eprintln!("[guestd] rm {}: {e}", rec.log_path);
-                }
-            }
+            cleanup_container_resources(
+                rec.veth_host.as_deref(),
+                &rec.mounts,
+                &rec.cgroup_dir,
+                &rec.log_path,
+            );
             self.free_ip(rec.ip);
         }
         Ok(())
@@ -474,32 +465,4 @@ fn find_record<'a>(
 ) -> Option<&'a ContainerRecord> {
     map.get(query)
         .or_else(|| map.values().find(|r| r.info.name == query))
-}
-
-fn inject_gpu_env(envp: &mut Vec<String>) {
-    const WSL_LIB: &str = "/usr/lib/wsl/lib";
-    if let Some(entry) = envp
-        .iter_mut()
-        .find(|kv| kv.starts_with("LD_LIBRARY_PATH="))
-    {
-        if !entry
-            .split(':')
-            .any(|p| p == WSL_LIB || p == format!("LD_LIBRARY_PATH={WSL_LIB}"))
-        {
-            entry.push(':');
-            entry.push_str(WSL_LIB);
-        }
-    } else {
-        envp.push(format!("LD_LIBRARY_PATH={WSL_LIB}"));
-    }
-    if let Some(entry) = envp.iter_mut().find(|kv| kv.starts_with("PATH=")) {
-        if !entry.split(':').any(|p| p == WSL_LIB) {
-            entry.push(':');
-            entry.push_str(WSL_LIB);
-        }
-    } else {
-        envp.push(format!(
-            "PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:{WSL_LIB}"
-        ));
-    }
 }

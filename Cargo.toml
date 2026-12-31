@@ -23,7 +23,7 @@ exit = "warn"
 
 [package]
 name = "tinbox"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 description = "Lightweight native Windows microVM container engine (WHPX & OpenVMM) with OCI v2 pull, pure-Rust EROFS builder, Compose, TUI, and desktop GUI"
 license = "MIT OR Apache-2.0"
@@ -56,7 +56,7 @@ serde_json = "1"
 sha2 = "0.10"
 smoltcp = { version = "0.12", default-features = false, features = ["std", "medium-ethernet", "proto-ipv4", "socket-tcp", "socket-udp", "socket-raw"] }
 tar = "0.4"
-tinbox-proto = { version = "0.4.0", path = "crates/tinbox-proto" }
+tinbox-proto = { version = "0.4.1", path = "crates/tinbox-proto" }
 ureq = { version = "2", default-features = false, features = ["native-tls"] }
 
 [profile.release]

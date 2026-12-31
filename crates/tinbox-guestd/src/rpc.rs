@@ -128,8 +128,12 @@ fn handle_request(
             Ok(info) => GuestResponse::Container(info),
             Err(e) => GuestResponse::Error(e),
         },
-        GuestRequest::GetLogs { id, tail } => match mgr.get_logs(&id, tail) {
-            Ok((cid, data)) => GuestResponse::Logs { id: cid, data },
+        GuestRequest::GetLogs { id, tail, offset } => match mgr.get_logs(&id, tail, offset) {
+            Ok((cid, data, next_offset)) => GuestResponse::Logs {
+                id: cid,
+                data,
+                next_offset,
+            },
             Err(e) => GuestResponse::Error(e),
         },
         GuestRequest::DnsUpdate { entries } => match dns::apply_updates(dns, &entries) {

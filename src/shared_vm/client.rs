@@ -365,8 +365,9 @@ impl SharedVmClient {
         match Self::call(GuestRequest::GetLogs {
             id: id.to_owned(),
             tail,
+            offset: None,
         })? {
-            GuestResponse::Logs { id, data } => Ok((id, data)),
+            GuestResponse::Logs { id, data, .. } => Ok((id, data)),
             GuestResponse::Error(e) => Err(e),
             other => Err(format!("Unexpected GetLogs response: {other:?}")),
         }
