@@ -1,6 +1,6 @@
-# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.9.0.schema.json
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 PackageIdentifier: jaon13.tinbox
-PackageVersion: 0.3.1
+PackageVersion: 0.5.0
 PackageLocale: en-US
 Publisher: jaon13
 PublisherUrl: https://github.com/jaon13
@@ -10,16 +10,17 @@ PackageUrl: https://jaon13.github.io/tinbox/
 License: MIT OR Apache-2.0
 LicenseUrl: https://github.com/jaon13/tinbox/blob/main/LICENSE
 Copyright: Copyright (c) 2026 Tinbox Contributors
-ShortDescription: Lightweight native Windows microVM container engine (Shared OpenVMM VM & WHPX) with CLI, TUI, MCP server, and desktop GUI.
+ShortDescription: Lightweight native Windows microVM container engine (Shared OpenVMM VM, CUDA GPU-PV & WHPX) with CLI, Compose, TUI, MCP server, and desktop GUI.
 Description: >-
-  tinbox runs OCI Linux containers natively on Windows Hypervisor Platform (WHPX) and
-  Microsoft OpenVMM using a persistent Shared OpenVMM VM (br0/veth networking) or
-  per-container isolated microVMs (--isolate). Includes a pure-Rust EROFS image builder,
-  Docker-compatible CLI and Named Pipe API, OCI search and auto-pull, a standard MCP
-  stdio server (14 tools, 4 resources, 4 prompts), Lazydocker-style TUI, and an
-  OrbStack-style desktop GUI with Dark/Light themes and 5 languages. Static MSVC CRT
-  builds require no separate VC++ runtime. External GPL-2.0-only Linux guest kernels
-  are fetched separately with Ed25519 signature verification.
+  tinbox runs OCI Linux containers natively on Windows Hypervisor Platform (WHPX),
+  Microsoft OpenVMM, and Windows HCS using a persistent Shared OpenVMM VM (br0/veth
+  networking), optional-privilege CUDA GPU-PV (--gpu / --gpus all) with SCSI VHDX
+  named volumes, or per-container isolated microVMs (--isolate). Includes a pure-Rust
+  EROFS image builder, Docker-compatible CLI and Named Pipe API (v1.45), Compose,
+  OCI search and auto-pull, a standard MCP stdio server (15 tools, 5 resources, 4 prompts),
+  Lazydocker-style TUI, and an OrbStack-style desktop GUI with Dark/Light themes and
+  5 languages. Static MSVC CRT builds require no separate VC++ runtime. External
+  GPL-2.0-only Linux guest kernels are fetched separately with Ed25519 signature verification.
 Moniker: tinbox
 Tags:
   - container
@@ -32,6 +33,6 @@ Tags:
   - mcp
   - tui
   - gui
-ReleaseNotesUrl: https://github.com/jaon13/tinbox/releases/tag/v0.3.1
+ReleaseNotesUrl: https://github.com/jaon13/tinbox/releases/tag/v0.5.0
 ManifestType: defaultLocale
-ManifestVersion: 1.9.0
+ManifestVersion: 1.28.0
